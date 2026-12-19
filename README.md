@@ -88,7 +88,7 @@
 ## 怎么算出来的
 
 ```mermaid
-flowchart LR
+flowchart TD
   A[导入牌谱] --> B[AI 评估你的每一次选择]
   B --> C[找出攻防难局]
   C --> D[逐个去掉要素<br>试遍全部组合]

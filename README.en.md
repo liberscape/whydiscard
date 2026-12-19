@@ -88,7 +88,7 @@ You can switch to another open-source mahjong AI, or pick two or three and see t
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
   A[Import a record] --> B[AI rates each of<br>your choices]
   B --> C[Find push/fold spots]
   C --> D[Remove factors,<br>try every combination]
