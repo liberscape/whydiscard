@@ -1,0 +1,6 @@
+const X=require('./cxlib'),{C}=X,{M}=C,fs=require('fs');const cs=[],fx=fs.openSync('cx/a.mj','w');
+for(const gf of['g101','g102']){const rl=fs.readFileSync(`data/${gf}.jsonl`,'utf8').split('\n').filter(x=>x);for(let g=0;g<rl.length;g++){const G=JSON.parse(rl[g]);G.log.forEach((rd,r)=>{const done=new Set();let rz=false;for(let i=1;i<rd.length;i++){const e=rd[i];if(!e.dapai)continue;const l=e.dapai.l;if(rz&&!done.has(l)){const v=C.view(rd,l,i-1);if(C.riichiSeats(v,l).length){const p=C.seatPlayer(M.Player,v,l);const op=p.shoupai.lizhi?[]:p.get_dapai(p.shoupai);if(op.length>1&&M.Util.xiangting(p.shoupai)<=1){const d=X.danger(v,l);const T={};for(const x of op){const t=C.idx(x);if(!(t in T))T[t]=[M.Util.xiangting(p.shoupai.clone().dapai(x.slice(0,2))),d(t)]}
+  const ks=Object.keys(T).map(Number),best=Math.min(...ks.map(t=>T[t][0]));const push=ks.filter(t=>T[t][0]==best&&T[t][1]>=3),safe=ks.filter(t=>T[t][1]<=1);
+  if(push.length&&safe.length&&safe.every(t=>T[t][0]>best)&&!ks.some(t=>T[t][0]==best&&T[t][1]<3)){done.add(l);cs.push({gf,g,r,i,l,push,safe,best,F:X.factors(v,l)});fs.writeSync(fx,JSON.stringify(X.toMjai(v,l))+'\n')}}}}
+  if(/\*/.test(e.dapai.p))rz=true}})}}
+fs.writeFileSync('cx/a.json',JSON.stringify(cs));const n={};cs.forEach(c=>c.F.forEach(f=>n[f]=(n[f]||0)+1));console.log(cs.length,n,'听牌',cs.filter(c=>c.best==0).length);

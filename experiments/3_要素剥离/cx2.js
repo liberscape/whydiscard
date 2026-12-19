@@ -1,0 +1,3 @@
+const X=require('./cxlib'),{C}=X,fs=require('fs');const[,,src,out]=process.argv;const cs=JSON.parse(fs.readFileSync(src));const fx=fs.openSync(out+'.mj','w');let nx=0,fail=0;const rd={};
+for(const c of cs){rd[c.gf]=rd[c.gf]||fs.readFileSync(`data/${c.gf}.jsonl`,'utf8').split('\n');const v=C.view(JSON.parse(rd[c.gf][c.g]).log[c.r],c.l,c.i-1);const put=(S,alt)=>{const j=X.strip(v,c.l,S,c.g*31+c.r*7+c.i,alt);if(!j){fail++;return null}fs.writeSync(fx,JSON.stringify(j)+'\n');return nx++};const k=c.F.length;c.all=[];for(let b=0;b<1<<k;b++)c.all.push(put(c.F.filter((_,t)=>b>>t&1),0));c.alt=c.F.map(f=>put([f],1));c.defen=v[0].qipai.defen;c.zf=v[0].qipai.zhuangfeng;c.ju=v[0].qipai.jushu}
+fs.writeFileSync(out+'.json',JSON.stringify(cs));console.log(cs.length,nx,'失败',fail);

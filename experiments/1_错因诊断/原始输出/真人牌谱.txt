@@ -1,0 +1,50 @@
+{ '决策': 653, '与引擎不同': 275 } {
+  '无立直 不下结论': 207,
+  '无立直 vis': 38,
+  '无立直 dora': 5,
+  '立直中 def+vis': 2,
+  '立直中 def': 5,
+  '立直中 不下结论': 13,
+  '立直中 over': 1,
+  '立直中 vis': 4
+}
+
+confusing_nakis_7.json Gold Room South 
+南1局 自风北 余牌53 宝牌5饼 自己16600点
+手牌 r56p125689s白 摸1万 副露 777m=
+自家(北): 1m 1p 9p 发
+下家(东) 副露789p-: 北 北· 西 2p 2s
+对面(南): 9m 7m 8m· 6s 【立直】4s
+上家(西): 西 发 发· 9m· 
+AI 6索 玩家 白 危险度 [ '2.1', '0.0' ] 
+ orig→6索 def:del→白 def:clean→白 def:genbutsu→白 dora:1→6索 dora:2→6索 dora:3→6索 vis:1→白 vis:2→白 over:1→白 over:2→白
+
+confusing_nakis_7.json Gold Room South 
+南1局 自风北 余牌49 宝牌5饼 自己16600点
+手牌 1mr56p125689s 摸6饼 副露 777m=
+自家(北): 1m 1p 9p 发 白
+下家(东) 副露789p-: 北 北· 西 2p 2s 9m
+对面(南): 9m 7m 8m· 6s 【立直】4s 9p·
+上家(西): 西 发 发· 9m· 1s 
+AI 1索 玩家 1万 危险度 [ '3.7', '0.0' ] 
+ orig→1索 def:del→1万 def:clean→1万 def:genbutsu→1万 dora:1→1索 dora:2→1索 dora:3→1索 vis:1→1索 vis:2→1索 over:1→1万 over:2→1万
+
+confusing_nakis_7.json Gold Room South 
+南1局 自风东 余牌48 宝牌5饼 自己30200点
+手牌 233m6p5589s中中 摸1饼 副露 789p-
+自家(东): 北 北· 西 2p 2s 9m
+下家(南): 9m 7m 8m· 6s 【立直】4s 9p·
+对面(西): 西 发 发· 9m· 1s
+上家(北) 副露777m=: 1m 1p 9p 发 白 1m 
+AI 9索 玩家 1饼 危险度 [ '4.0', '0.9' ] 
+ orig→9索 def:del→1饼 def:clean→1饼 def:genbutsu→1饼 dora:1→中 dora:2→中 dora:3→9索 vis:1→9索 vis:2→9索 over:1→中 over:2→中
+
+four_reach.json 般東喰 
+东3局 自风西 余牌27 宝牌7索 自己21000点
+手牌 67789m1367899s北 摸3万
+自家(西): 1p 西 南· 中· 9p· 东 3m 中· 北 西·
+下家(北): 东 北 西 发 中 9s 9p 1p 8m 4m
+对面(东): 南 1p 9s 发 东 1m· 8m 6p 7s 8s· 【立直】6m·
+上家(南): 1m 9m 南 发 8p 3p 9m· 6m 4m 【立直】2s 7p· 
+AI 6万 玩家 北 危险度 [ '0.6', '0.0' ] 
+ orig→6万 def:del→北 def:clean→北 dora:1→6万 dora:2→6万 dora:3→6万 vis:1→北 vis:2→北 over:1→北 over:2→北

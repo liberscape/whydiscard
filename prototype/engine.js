@@ -1,0 +1,12 @@
+"use strict";
+// 命令：prep <牌谱> <座位0-3> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>
+const fs=require('fs'),C=require('./lib/core'),{M}=C,{load}=require('./lib/majsoul'),{toMjai}=require('./lib/mjai'),X=require('./lib/edits'),{render}=require('./lib/render'),{table}=require('./lib/table'),{replay}=require('./lib/replay');
+const [,,cmd,a,b,c]=process.argv;const rd=f=>JSON.parse(fs.readFileSync(f,'utf8')),wr=(f,x)=>fs.writeFileSync(f,JSON.stringify(x));const MJ=['m','p','s'].flatMap(s=>[1,2,3,4,5,6,7,8,9].map(n=>n+s)).concat([...'ESWNPFC']);
+if(cmd=='prep'){const G=load(a),seat=+b;wr(c,{record:require('path').resolve(a),seat,rounds:G.rounds.map(r=>{const l=(seat-r.J+4)%4;for(let k=0;k<4;k++){const w=C.ok(C.view(r.ev,k,r.ev.length-1),k);if(w)throw Error(r.name+' 牌谱不合法: '+w)}
+  const v=C.view(r.ev,l,r.ev.length-1),j=toMjai(v,l),map=[],info={};let n=1;v.forEach((m,i)=>{const k=m.dapai&&/\*/.test(m.dapai.p)?3:1;n+=k;map.push(n-1);const nx=v[i+1];if(!(nx&&nx.dapai&&nx.dapai.l==l))return;const w=v.slice(0,i+1),p=C.seatPlayer(M.Player,w,l);if(p.shoupai.lizhi)return;const cnt=C.seenCount(w,l),d=X.danger(w,l),T={};for(const x of p.get_dapai(p.shoupai)||[]){const t=C.idx(x);if(T[MJ[t]])continue;const s=p.shoupai.clone().dapai(x.slice(0,2));T[MJ[t]]={xiangting:M.Util.xiangting(s),accept:(M.Util.tingpai(s)||[]).reduce((q,y)=>q+Math.max(0,4-cnt[C.idx(y)]),0),danger:d(t)}}
+   info[n-1]={i,tiles:T,riichi:C.riichiSeats(w,l).length,text:render(w,l)}});return{name:r.name,l,id:j.id,ev:j.ev,map,info,result:r.res}})})}
+else if(cmd=='replay'){const P=rd(a);wr(b,load(P.record).rounds.map((r,q)=>replay(r,P.rounds[q].l)))}
+else{const P=rd(a),R=load(P.record).rounds;const at=q=>{const r=R[q.round],l=P.rounds[q.round].l,i=P.rounds[q.round].map.findIndex(x=>x>=q.event);return[C.view(r.ev,l,i),l]};const req=rd(b);
+ if(cmd=='strip'){const out=[];for(const q of req){const[v,l]=at(q),{F,strip}=X.factors(v,l);const all=[];let bad=false;for(let s=0;s<1<<F.length;s++){const j=strip(F.filter((_,t)=>s>>t&1));if(!j){bad=true;break}all.push(j)}out.push({...q,F,all:bad?null:all})}wr(c,out)}
+ else if(cmd=='table')wr(c,req.map(q=>table(...at(q))));
+ else if(cmd=='whatif'){const[v,l]=at(req);wr(c,{base:toMjai(v,l),cases:req.cases.map(x=>{try{return{...x,j:X.apply(v,l,x.edits)}}catch(e){return{...x,error:e.message}}})})}}

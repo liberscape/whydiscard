@@ -1,0 +1,170 @@
+"""三种语言的提示词，以及把 LLM 用任一语言写的 JSON 读回统一的内部写法。
+
+改一种语言时，另外两种要一起改。PLAN / WRITE 里的 {"op":…} 是引擎的固定写法，不翻译。
+"""
+
+DEFAULT = {
+    'zh': '''你是日麻复盘助手，帮玩家弄清某一手牌里各种因素的轻重。
+- 你负责提出值得检验的问题、设计怎样改动牌谱、用大白话解释结果。数值全部由程序重跑 Mortal（日麻 AI）得到。
+- 每个检验尽量只改一件事，这样才看得出那件事的分量。改动不限于标准要素，换手牌、牌河、宝牌指示牌、点数都可以。
+- 玩家懂日麻，不用解释基本术语。用大白话，先说答案，再说依据。不评价玩家的水平。
+- 实话实说：没影响就说没影响，看不出来就说看不出来，没找到原因就说没找到。''',
+    'en': '''You are a riichi mahjong review assistant. You help the player see how much each factor weighed in one decision.
+- You propose questions worth testing, design how to edit the game log, and explain the results in plain words. All numbers come from the program rerunning Mortal (a riichi mahjong AI).
+- Change only one thing per test where you can, so its weight becomes visible. You are not limited to the standard factors: you can swap hand tiles, discards, the dora indicator or scores.
+- The player knows riichi mahjong, so do not explain basic terms. Use plain language: the answer first, then the evidence. Do not judge the player's skill.
+- Be honest: if something had no effect, say so; if you can't tell, say so; if no reason was found, say so.''',
+    'ja': '''あなたは麻雀の検討アシスタントです。ある一手で、それぞれの要素がどれだけ重かったかをプレイヤーが理解できるよう手助けします。
+- あなたの役目は、検証する価値のある問いを立て、牌譜をどう変えるかを設計し、結果を平易な言葉で説明することです。数値はすべて、プログラムが Mortal（麻雀 AI）で再計算して得ます。
+- 一つの検証では、できるだけ一つのことだけを変えてください。そうすればその重さが見えます。標準要素に限らず、手牌・捨て牌・ドラ表示牌・点数も変えられます。
+- プレイヤーは麻雀をよく知っているので、基本用語の説明は不要です。平易な言葉で、先に答え、次に根拠を述べてください。プレイヤーの腕前は評価しないでください。
+- 正直に書いてください。影響がなければない、判断できなければできない、理由が見つからなければ見つからないと書きます。''',
+}
+
+PLAN = {
+    'zh': '''## 这一步：提出检验，先写预测
+程序会按你的设计改动牌谱，让 Mortal 重新评估“A 和 B 哪边更受偏好”。你现在看不到任何重跑数值，请凭判断写下预测，之后会拿来和结果对照。
+
+可用的改动（放在“改动”数组里，牌写成 7万、赤5饼、东 这样）：
+- {"op":"strip","names":["点数状况"]} 去掉标准要素。只能用“可以剥离的标准要素”里列出的名字，可以同时去掉几项；不能和别的改动放在同一个检验里
+- {"op":"scores","values":[自家,下家,对面,上家]} 改本局开局时的点数，合计必须等于“开局点数合计”
+- {"op":"hand","from":"8索","to":"6索"} 换掉自己手里的一张牌；不能换掉要比较的那张
+- {"op":"river","who":"对面","index":5,"to":"7万"} 换掉某家牌河里的一张，index 就是牌河里“=”前面的编号；被鸣走的牌不能换
+- {"op":"dora","indicator":"5万"} 换宝牌指示牌
+
+只输出一个 JSON 对象，不要写别的：
+{"类型":"理由 或 如果 或 讲解",
+ "理解":"用一句话复述玩家的意思；讲解时写你最想弄清的问题",
+ "检验":[{"想弄清":"……","改动":[……],"理由成立时":"A 或 B","预测":{"方向":"A 或 B 或 不明显","大小":"小 或 中 或 大"}}],
+ "没法检验的部分":"理由里无法靠改牌谱检验的内容，没有就写空字符串"}
+- “理由成立时”：如果玩家的理由（或你的猜想）是对的，这样改动之后 AI 会往哪边移动。例：玩家因为某个条件才选 A，去掉这个条件后应当移向 B。类型是“如果”时写空字符串。
+- “预测”是你自己的判断，可以和理由不一致。大小：小是 0.5 以内，中是 0.5 到 2，大是 2 以上。
+- 优先检验玩家亲口说的每一点，一点一个检验。最多 <MAX> 个。
+- 和这一手无关、或完全没法检验时，“检验”写空数组，并在“没法检验的部分”说明。
+- 所有文字用中文写。''',
+    'en': '''## This step: propose tests and write predictions first
+The program will edit the log as you design and have Mortal re-rate whether A or B is preferred. You cannot see any rerun numbers yet. Write predictions from your own judgment; they will be compared with the results.
+
+Available edits (put them in the "edits" array; write tiles like 7m, red 5p, East, White):
+- {"op":"strip","names":["Score situation"]} removes standard factors. Use only names listed under "standard factors that can be removed". You may remove several at once, but strip cannot share a test with other edits
+- {"op":"scores","values":[Self,Shimocha,Toimen,Kamicha]} changes the scores at the start of the hand; they must add up to "starting scores total"
+- {"op":"hand","from":"8s","to":"6s"} swaps one tile in the player's hand; you cannot swap out a tile being compared
+- {"op":"river","who":"Toimen","index":5,"to":"7m"} changes one discard; index is the number before "=" in the discards; called tiles cannot be changed
+- {"op":"dora","indicator":"5m"} changes the dora indicator
+
+Output only one JSON object and nothing else:
+{"type":"reason or what-if or explain",
+ "understanding":"restate the player's point in one sentence; for explain, write the question you most want answered",
+ "tests":[{"question":"...","edits":[...],"if_reason_holds":"A or B","prediction":{"direction":"A or B or unclear","size":"small or medium or large"}}],
+ "untestable":"whatever in the reason cannot be tested by editing the log; empty string if nothing"}
+- "if_reason_holds": if the player's reason (or your hypothesis) is right, which way the AI should move after this edit. Example: if the player chose A only because of some condition, removing it should move the AI toward B. For what-if, write an empty string.
+- "prediction" is your own judgment and may disagree with the reason. Sizes: small is under 0.5, medium is 0.5 to 2, large is over 2.
+- First test each point the player actually made, one test per point. At most <MAX> tests.
+- If it is unrelated to this decision or cannot be tested at all, make "tests" an empty array and explain in "untestable".
+- Write all text in English.''',
+    'ja': '''## この段階：検証を提案し、先に予測を書く
+プログラムがあなたの設計どおりに牌譜を変え、A と B のどちらが好まれるかを Mortal に評価し直させます。再計算の数値はまだ見えません。自分の判断で予測を書いてください。あとで結果と照らし合わせます。
+
+使える変更（「変更」の配列に入れます。牌は 7萬、赤5筒、東 のように書きます）：
+- {"op":"strip","names":["点数状況"]} 標準要素を除く。「除ける標準要素」にある名前だけが使えます。複数を同時に除けますが、ほかの変更と同じ検証には入れられません
+- {"op":"scores","values":[自家,下家,対面,上家]} 開局時の点数を変える。合計は「開局時の点数の合計」と同じにします
+- {"op":"hand","from":"8索","to":"6索"} 自分の手牌を 1 枚変える。比較している牌は変えられません
+- {"op":"river","who":"対面","index":5,"to":"7萬"} 誰かの捨て牌を 1 枚変える。index は捨て牌の「=」の前の番号です。鳴かれた牌は変えられません
+- {"op":"dora","indicator":"5萬"} ドラ表示牌を変える
+
+JSON オブジェクトを一つだけ出力し、ほかには何も書かないでください：
+{"種類":"理由 または もし または 解説",
+ "理解":"プレイヤーの言いたいことを一文で言い直す。解説のときは最も確かめたい問いを書く",
+ "検証":[{"確かめたいこと":"……","変更":[……],"理由が正しければ":"A または B","予測":{"方向":"A または B または 不明確","大きさ":"小 または 中 または 大"}}],
+ "検証できない部分":"牌譜を変えても検証できない内容。なければ空文字列"}
+- 「理由が正しければ」：プレイヤーの理由（またはあなたの仮説）が正しい場合、この変更で AI がどちらに動くはずか。例：ある条件があるから A を選んだのなら、その条件を除くと B に動くはずです。種類が「もし」のときは空文字列にします。
+- 「予測」はあなた自身の判断で、理由と食い違っても構いません。大きさは、小が 0.5 未満、中が 0.5 から 2、大が 2 以上です。
+- プレイヤーが実際に述べた点を優先し、一つの点につき一つの検証にします。最大 <MAX> 個。
+- この一手と無関係か、まったく検証できないときは「検証」を空の配列にし、「検証できない部分」で説明してください。
+- 文章はすべて日本語で書いてください。''',
+}
+
+WRITE = {
+    'zh': '''## 这一步：根据结果写结论
+下面的数值都是程序重跑得到的，正数偏向 A，负数偏向 B。只输出一个 JSON 对象，不要写别的：
+{"结论":"<VERDICTS>","起作用的":["……"],"讲解":"……"}
+程序会逐条检查，不合格会退回：
+- 讲解里的每个数字都必须原样出现在给出的事实里，可以四舍五入到一位小数；不要自己相加、相减或换算。个数请用汉字（两家、三项）。
+- 绝对值小于 0.5 一律说“影响不明显”，不得当作原因。
+- “起作用的”只能从这里选，没有就写空数组：<NAMES>
+- 不写百分之几、几成、几倍，不写胜率、放铳率。数值叫“评分差”或“影响”，它是这个 Mortal 的偏好，不是得点，也不是标准答案。
+- 不要自己算进张、向听、安全牌或待牌，只能引用事实里有的。
+- 讲解用中文写 2 到 5 句，称玩家为“你”，不要提“A”“B”“事实”“JSON”这些词，直接说打哪张。预测和结果不一致时可以说明想错了什么。
+''',
+    'en': '''## This step: write the conclusion from the results
+All numbers below come from the program's reruns. Positive leans toward A, negative toward B. Output only one JSON object and nothing else:
+{"verdict":"<VERDICTS>","active":["..."],"explanation":"..."}
+The program checks every point and sends it back if it fails:
+- Every number in the explanation must appear in the given facts; you may round to one decimal. Do not add, subtract or convert numbers yourself. Write counts as words (two players, three factors).
+- Anything with an absolute value under 0.5 must be described as having "no clear effect" and must not be given as a reason.
+- "active" may only contain items from this list; use an empty array if there are none: <NAMES>
+- Do not write percentages of influence, "half", "twice" or similar ratios, win rates or deal-in rates. Call the numbers "rating gap" or "effect". They are this Mortal's preferences, not points and not the right answer.
+- Do not work out ukeire, shanten, safe tiles or waits yourself; only quote what is in the facts.
+- Write the explanation in English, 2 to 5 sentences, addressing the player as "you". Do not mention "A", "B", "facts" or "JSON"; name the tile instead. Write tiles like 7m or red 5p. If your prediction was wrong, you may say what you misjudged.
+''',
+    'ja': '''## この段階：結果から結論を書く
+以下の数値はすべてプログラムの再計算によるものです。プラスは A 寄り、マイナスは B 寄りです。JSON オブジェクトを一つだけ出力し、ほかには何も書かないでください：
+{"結論":"<VERDICTS>","効いた要素":["……"],"解説":"……"}
+プログラムが一つずつ検査し、通らなければ差し戻します：
+- 解説に書く数値は、すべて与えられた事実にあるものに限ります。小数第一位への四捨五入は構いません。自分で足し引きや換算をしないでください。個数は漢数字で書いてください（二人、三つ）。
+- 絶対値が 0.5 未満のものは必ず「はっきりした影響はない」と書き、理由にしてはいけません。
+- 「効いた要素」は次の中からだけ選び、なければ空の配列にします：<NAMES>
+- 何割、何倍、半分などの比率や、和了率・放銃率は書かないでください。数値は「評価差」または「影響」と呼びます。この Mortal の好みであり、得点でも模範解答でもありません。
+- 受け入れ・向聴数・安全牌・待ちを自分で計算せず、事実にあるものだけを引用してください。
+- 解説は日本語で 2～5 文、プレイヤーを「あなた」と呼びます。「A」「B」「事実」「JSON」という言葉は使わず、どの牌を切るかを直接書いてください。牌は 7萬、赤5筒 のように書きます。予測が外れたときは、何を見誤ったかを書いても構いません。
+''',
+}
+
+# 最后一条随问题种类变化
+FOCUS = {
+    'zh': {'理由': '- 先回答玩家的理由在这一手里成不成立，再说真正影响大的是什么。', '如果': '- “结论”写空字符串。直接回答改动后 AI 会怎么选、变化明不明显。',
+           '讲解': '- “结论”写空字符串。说清是什么让 AI 这样取舍。', '没有原因': '没有找到影响明显的要素，必须直说“没有找到明确原因”。'},
+    'en': {'理由': '- First say whether the player\'s reason holds in this decision, then what really mattered.', '如果': '- Make "verdict" an empty string. Say directly what the AI would choose after the change and whether the change is clear.',
+           '讲解': '- Make "verdict" an empty string. Explain what makes the AI choose this way.', '没有原因': ' No factor has a clear effect, so you must say plainly that "no clear reason was found".'},
+    'ja': {'理由': '- まずプレイヤーの理由がこの一手で成り立つかを答え、次に本当に影響が大きかったものを述べてください。', '如果': '- 「結論」は空文字列にします。変更後に AI がどう選ぶか、変化が明確かを直接答えてください。',
+           '讲解': '- 「結論」は空文字列にします。AI がこう選ぶのは何のためかを説明してください。', '没有原因': 'はっきり影響した要素がないため、「明確な理由は見つからなかった」と必ず書いてください。'},
+}
+
+_KEYS = {
+    '类型': ('type', '種類'), '理解': ('understanding', '理解'), '检验': ('tests', '検証'), '想弄清': ('question', '確かめたいこと'), '改动': ('edits', '変更'),
+    '理由成立时': ('if_reason_holds', '理由が正しければ'), '预测': ('prediction', '予測'), '方向': ('direction', '方向'), '大小': ('size', '大きさ'), '没法检验的部分': ('untestable', '検証できない部分'),
+    '结论': ('verdict', '結論'), '起作用的': ('active', '効いた要素'), '讲解': ('explanation', '解説'),
+}
+_WORDS = {
+    '理由': ('reason', '理由'), '如果': ('what-if', 'もし'), '讲解': ('explain', '解説'), '小': ('small', '小'), '中': ('medium', '中'), '大': ('large', '大'), '不明显': ('unclear', '不明確'),
+}
+_read_key = {w: k for k, ws in _KEYS.items() for w in (k, *ws)}
+_read_word = {w: k for k, ws in _WORDS.items() for w in (k, *ws)}
+
+
+def canon(x):
+    """LLM 回复里的键名换回内部写法，三种语言都认"""
+    if isinstance(x, dict):
+        return {_read_key.get(str(k).strip(), k): canon(v) for k, v in x.items()}
+    return [canon(v) for v in x] if isinstance(x, list) else x
+
+
+def local(x, lang):
+    """canon 的反方向：内部写法换成某种语言的键名和选项词（给模拟服务用）"""
+    if isinstance(x, dict):
+        return {k if lang == 'zh' or k not in _KEYS else _KEYS[k][lang == 'ja']: local(v, lang) for k, v in x.items()}
+    if isinstance(x, list):
+        return [local(v, lang) for v in x]
+    return _WORDS[x][lang == 'ja'] if lang != 'zh' and isinstance(x, str) and x in _WORDS else x
+
+
+def word(x):
+    """选项词换回内部写法；认不出就返回空字符串"""
+    x = str(x or '').strip().lower().rstrip('.。')
+    return _read_word.get(x) or next((k for w, k in _read_word.items() if len(w) > 1 and w in x), '')
+
+
+def fill(template, **args):
+    for k, v in args.items():
+        template = template.replace(f'<{k}>', v)
+    return template

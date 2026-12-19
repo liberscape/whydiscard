@@ -1,0 +1,247 @@
+<img src="app/web/icon.svg" width="96" height="96" alt="">
+
+# WhyDiscard
+
+[中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+**Other AIs tell you what to discard. This one tells you why.**
+
+WhyDiscard is a post-game review app for riichi mahjong. It is free, open source and runs on Windows. Besides showing what the AI would discard, it changes the conditions in the game record, has the AI rate the position again, and measures how much riichi, scores, dealership, dora and other factors weighed in that decision. You can also write down the reason you had at the time and have it tested.
+
+**[Download the installer](https://github.com/liberscape/whydiscard/releases/latest)** · [An example](#an-example) · [What it does](#what-it-does) · [How it works](#how-it-works) · [How reliable it is](#how-reliable-it-is) · [Known limits](#known-limits) · [Install and use](#install-and-use) · [Privacy](#privacy-and-network-use)
+
+![Review page: table and hand on the left, timeline and factor chart on the right](docs/images/replay-en.png)
+
+All screenshots on this page come from the sample record included in the app. It is an AI self-play game, not a game between real people.
+
+## An example
+
+The picture above shows turn 13 of South 3. You are the dealer, in last place with only 6600 points, and both Toimen and Shimocha have declared riichi. You discarded East. The AI slightly prefers 3s.
+
+A typical explanation would say "you have to balance efficiency and defense". WhyDiscard breaks that balance into numbers:
+
+| Factor | Effect | Meaning |
+|---|---|---|
+| Position itself | +0.93 | What remains after all the factors below are removed |
+| Score situation | **+3.36** | Last place with 6600 points pushes the AI to attack |
+| Toimen's riichi | **−2.04** | Pulls toward folding |
+| Shimocha's riichi | **−2.02** | Pulls toward folding |
+| Endgame timing | +0.21 | Under 0.5: no clear effect |
+| **Total** | **+0.45** | The two sides are very close |
+
+Positive numbers favor discarding 3s (push). Negative numbers favor discarding East (fold). The table shows three things:
+
+- The total is under 0.5, so the two choices are about equal. Discarding East was not a mistake.
+- If all four players had the same score, the AI would clearly switch to East: the total goes from +0.45 to −3.84.
+- Without the two riichi, the AI would prefer 3s much more strongly: the total becomes +4.60.
+
+These numbers are not made up by a language model. They are computed again after the record is changed.
+
+## What it does
+
+### Replays the whole game step by step
+
+- Step from the first deal of East 1 to the end of the game. Hands, discards, calls, dora and scores are all on the table. You can play it automatically or jump by turn or by round.
+- Your discard has a black frame, and the AI's first choice has a colored one. The taller the bar above a tile, the more the AI wants to discard it.
+- The timeline lists every choice you made. Colors separate choices that match the AI, choices that differ and clear mistakes, a background band marks push/fold spots, and each round ends with its result. Click a mark to jump there.
+- Games you have analyzed are listed on the home page, so you can reopen them without analyzing again.
+
+### Breaks down any two choices
+
+By default it compares pushing with folding, but you can pick the two sides yourself. On any of your decisions you can compare any two discards, or a call or riichi against passing. If you pick a tile the AI hardly considers, the app warns you that the numbers are less reliable.
+
+### Tests the reason you had
+
+Write one sentence about why you made that choice, or ask "What if…?". An LLM (large language model) turns the sentence into changes that can be tested, the program changes the record and computes it again, and the LLM explains the results.
+
+![Testing a reason: it partly holds, with the numbers before and after two tests](docs/images/ask-en.png)
+
+In this picture the numbers of the two tests were really computed by the app. The LLM's text comes from a simulated service used for testing. It was written in advance and does not show how good a real LLM is.
+
+To keep the LLM from making things up:
+- It has to write down its predictions before it can see any recomputed result.
+- Every number in its explanation must match the computed results, and an effect under 0.5 may not be given as a reason. Text that fails is sent back. If it keeps failing, the program writes the explanation itself from the numbers.
+- Whether the verdict can be "holds", "partly holds" or "does not hold" is decided by the recomputed results, not chosen freely by the LLM.
+
+This feature needs your own LLM connection: any service compatible with the OpenAI format, or one on your own computer. Everything else works without it.
+
+### Compares several AIs at once
+
+![Three AIs side by side, each with its own color on the hand and in the factor chart](docs/images/compare-en.png)
+
+You can switch to another open-source mahjong AI, or pick two or three and see them side by side. Decisions where the AIs disagree are marked. That is useful to know: if even the AIs disagree, there is little point in memorizing one answer.
+
+### Lets you see every step
+
+<img src="docs/images/trace-en.png" width="620" alt="Process view: every step taken by the program and the LLM">
+
+"View process" lists everything the program has done since the record was imported, including the exact text sent to the LLM, its thinking (if the provider returns it), its raw replies and the statements the program rejected. You can export the whole log.
+
+### And more
+
+- Switch between Chinese, English and Japanese at any time.
+- AI colors, button size, layout, keyboard shortcuts and the definition of a clear mistake can all be changed, and most things shown on screen have a switch.
+- Under "Advanced" you can turn on manual reruns: change scores, your hand, discards or the dora indicator yourself and see how the AI reacts.
+
+<img src="docs/images/settings-en.png" width="720" alt="Settings page">
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Import a record] --> B[AI rates each of<br>your choices]
+  B --> C[Find push/fold spots]
+  C --> D[Remove factors,<br>try every combination]
+  D --> E[AI rates them again]
+  E --> F[Effect of each factor]
+  G[Your reason] --> H[LLM proposes tests,<br>predicts first]
+  H --> E
+  F --> I[LLM explains,<br>program checks numbers]
+```
+
+1. **Rating.** The AI gives every available choice a score. The gap between two choices is the "total".
+2. **Finding push/fold spots.** When someone else has declared riichi and you have not, a decision counts as a push/fold spot if you and the AI chose differently, or if the attacking tile and the safe tile are not the same.
+3. **Removing factors.** For example, it removes one player's riichi, levels the four scores or replaces the dora. Every changed record has to pass a rules check first. Illegal ones are not used.
+4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over all combinations (its Shapley value). The factors plus "position itself" add up exactly to the total.
+5. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect".
+
+The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand.
+
+For more detail see the [technical notes](docs/技术说明.md) (Chinese only).
+
+## How reliable it is
+
+Experiments came before the app. The full results, including what failed, are in the [experiment report](docs/实验结论.md) (Chinese only).
+
+**What holds up:**
+- Removing a riichi changed the AI's first choice in 43.4% of positions, while merely swapping suits changed it in 4.1%. The effect of the changes is far larger than the error (3000 positions with a riichi on the table).
+- Adding up single-factor results predicts whether the AI pushes or folds in combinations that were not computed separately, with 92.7% accuracy. Guessing from each factor's average gives 76% (2904 combinations).
+- Common rules of thumb often fail in a specific hand. Take "in third place from South 3 on, attack more". It is true on average, but in 284 hard spots it clearly favored attacking in only 38%, made no difference in 49% and favored defending in 13%.
+
+**What does not:**
+- Using this method to diagnose the cause of simple mistakes. In a test on 2823 mistakes with known causes, treating "the first choice changed when the condition changed" as the cause was right only 42% of the time, and it found a "reason" for 38% of random slips. So the app does not draw such conclusions. It only reports how large each factor is in push/fold spots.
+
+**What has not been shown:**
+- There is no evidence that using it makes you a better player.
+- The experiments only show that it describes the AI's preferences accurately, not that the AI's judgement is right.
+
+## Known limits
+
+- **The numbers are the preferences of the AI in use, not points and not the correct answer.** Another AI may weigh things differently.
+- Turn number, hand and drawn-tile discards, flush signs and the threat of open hands cannot be separated yet. They are all part of "position itself".
+- Most of the hard spots in the experiments came from AI self-play, and only one set of weights was tested, Mortal 298k.
+- Only four-player Mahjong Soul games are supported, saved with the companion script. Three-player games, Tenhou and other platforms are not supported.
+- The replay does not show yaku, han or fu.
+- The LLM's numbers are checked, but its wording can still mislead. Trust the factor chart and the test results first.
+- Not tested yet: computers running Windows 10, old CPUs without AVX2, and 125% or 150% display scaling. The installed version has only been tested with a simulated LLM service; real services have only been tried when running from source. The Mahjong Soul script has only been tried on the Chinese server, not on the international or Japanese ones.
+- The English and Japanese texts have not been checked by native speakers.
+
+## Install and use
+
+You need 64-bit Windows 10 (1809 or later) or Windows 11, a CPU with AVX2 (most Intel and AMD CPUs made after 2013) and about 600 MB of disk space. You do not need Python, any other software or administrator rights.
+
+### 1. Install
+
+Download `WhyDiscard-<version>-setup.exe` from the [Releases page](https://github.com/liberscape/whydiscard/releases/latest) and run it. The installer is available in Chinese, English and Japanese.
+
+**Windows will show a blue "Windows protected your PC" screen.** The installer has no code signing certificate. A certificate costs money every year, and this project takes none. Click "More info", then "Run anyway". If you want to be sure, compare the SHA-256 on the release page (`Get-FileHash` in PowerShell) or [build it from source](#run-from-source).
+
+### 2. Add the AI weights
+
+<img src="docs/images/guide-en.png" width="720" alt="Instructions shown the first time the app is opened">
+
+The weights are the file that holds a trained AI. Other people trained and published them, so they are not included here and you need to download them once (125 MB). The first time you open the app, it shows the download link and the steps. Drop the file into the window, and the app checks that it matches the published file.
+
+### 3. Open the sample or import your own game
+
+Click "No log yet? Try the sample" on the home page to start right away. To analyze your own Mahjong Soul games you need a browser script that saves them:
+
+1. Install the [Tampermonkey](https://www.tampermonkey.net/) extension and turn on "Allow User Scripts" in the extension's details page. Without it the script does not run and shows no message.
+2. Install the script from the link under "How to save a log from Mahjong Soul" on the home page.
+3. Reload Mahjong Soul and open the replay of a four-player game. A `.json` file is downloaded automatically. Drop it into WhyDiscard.
+
+If nothing happens, see the [script notes](userscript/README.en.md).
+
+> **Account risk**: the script only reads records you open yourself, sends no extra requests to the server and does not record login information. Even so, Mahjong Soul may not approve of it, so there may be a risk to your account. Please decide for yourself whether to use it.
+
+### 4. Set up an LLM (optional)
+
+Enter your provider's address, key and model name under "LLM connection" in the settings. Your provider bills you directly, and this project is not involved. A question usually takes 2 calls, or a few more if the text fails the checks. There is a token limit per question, which you can change.
+
+### Uninstall
+
+Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to delete your data and keeps it by default.
+
+## Privacy and network use
+
+- All analysis runs on your computer. There is no account, no usage tracking and no automatic update check.
+- The app goes online in only two cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources.
+- The window uses Microsoft Edge WebView2, which is part of Windows. Microsoft decides what WebView2 itself sends. Your script manager checks this project's GitHub repository for script updates, which you can turn off in Tampermonkey.
+- Only the position, the computed numbers and what you write are sent to the LLM, never player names.
+- Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the four players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.
+- **Your LLM key is stored unencrypted in `llm.json` in that folder.** Do not share that file.
+
+## Supported mahjong AIs
+
+Mortal 298k is used by default. Download other weights from their original pages, put them in the folder opened by "Open model folder" in the settings, and follow each licence:
+
+| AI | Download page | Licence |
+|---|---|---|
+| Mortal 298k | https://huggingface.co/VoidShine/mortal-298k | AGPL-3.0 |
+| Mortal v3 b40c192 | https://huggingface.co/hhim8826/mortal3-b40c192 | AGPL-3.0 |
+| Mortal S42 | https://huggingface.co/haor/Mortal-S42 | Apache-2.0 |
+| Mortal style (style fine-tunes) | https://huggingface.co/jjeyxb/mia-mortal-style | AGPL-3.0 |
+| Miai (Miai Mahjong by nanomena, https://riichi.miai.moe/ ) | https://github.com/nanomena/mikiri/releases | Model: Miai Model License 1.0; Mikiri engine: MIT |
+| Janri v1 (GrandDuke1106) | https://github.com/GrandDuke1106/Janri/releases | MIT |
+| RiichiLM (Draft12138) | https://huggingface.co/Draft12138/RiichiLM-Base | Code: Apache-2.0; weights: CC-BY-NC-4.0 (non-commercial) |
+| Akochan (critter) | https://github.com/critter-mj/akochan | akochan terms of use (non-profit) |
+
+Most other Mortal weights (v1 to v4) are recognised too. Miai needs its Mikiri engine (win-x64.zip on Windows) next to the four-player model. Using several AIs at once is slower and uses more memory, and the app tells you roughly how much slower. Factor charts are computed in the background, so you can look at other things meanwhile.
+
+Some AIs need an extra runtime that the installer does not include. The app offers it the first time you pick such an AI, installs it with one click into your data folder without touching other programs, and lets you remove it at any time:
+- RiichiLM needs the PyTorch runtime: the CPU version is about a 0.2 GB download; with an NVIDIA GPU the GPU version is recommended (about 2 GB, 3–4 times faster).
+- Miai runs on the CPU by itself. With the GPU version of the PyTorch runtime installed it switches to the GPU automatically: same results, factor charts 3–4 times faster.
+- Akochan runs on the CPU only and is much slower than Mortal. Its page offers only source code, so for now you have to build it with `packaging/build_akochan.sh`. If you publish results computed with Akochan, do so only non-commercially and credit Akochan.
+
+## Run from source
+
+You need Windows, Python 3.13, Node 18 or later, Rust and the Visual Studio C++ build tools. Run these commands in order. The second to last one opens the app (add `--browser` to use your browser instead), and the last one builds the installer.
+
+```
+git clone https://github.com/liberscape/whydiscard.git
+cd whydiscard
+git clone https://github.com/Equim-chan/Mortal.git vendor/Mortal
+git -C vendor/Mortal checkout 0cff2b52982be5b1163aa9a62fb01f03ce91e0d2
+git clone https://github.com/GrandDuke1106/Janri.git vendor/Janri
+git -C vendor/Janri checkout 30bb9d7782bf63a47a954131b2ae59ab70883a4c
+git clone https://github.com/nanomena/mikiri.git vendor/mikiri
+cargo build -p libriichi --lib --release --manifest-path vendor/Mortal/Cargo.toml
+cargo build --release --manifest-path prototype/janri/Cargo.toml
+copy vendor\Mortal\target\release\riichi.dll vendor\libriichi.pyd
+copy prototype\janri\target\release\nazekiru_janri.dll vendor\nazekiru_janri.dll
+pip install -r prototype/requirements.txt
+npm install --ignore-scripts --prefix prototype
+python -m app
+python packaging/build.py
+```
+
+| Folder | Contents |
+|---|---|
+| `app/` | The app itself: local server, interface, LLM part, tests |
+| `prototype/` | Core algorithm: read and change records, run the AIs, compute factors |
+| `userscript/` | Browser script that saves Mahjong Soul games |
+| `packaging/` | Packaging and installer |
+| `experiments/` | Scripts and raw output of the feasibility experiments |
+| `docs/` | Technical notes and experiment report (Chinese) |
+
+Comments in the code are in Chinese.
+
+## Made with the help of AI
+
+Most of this project's code, tests, documents, icon and translations were written by AI under human direction. Tests guard the core calculations: AI inference was compared with the official Mortal code on 2712 positions (largest difference 0.0000134), and changing and restoring records was checked repeatedly on AI self-play games. This does not guarantee that there are no errors. If you find one, or if the English or Japanese reads wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
+
+## Licence
+
+This project is open source under AGPL-3.0-or-later (see [LICENSE](LICENSE)) and will always be free. Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The tile faces were drawn for this project; no Mahjong Soul artwork is used.
+
+For post-game review only. It gives no advice during a game. This project is not affiliated with Mahjong Soul, Mortal or the authors of the other AIs.

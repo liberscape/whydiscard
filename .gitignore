@@ -1,0 +1,16 @@
+private/
+vendor/
+*.pth
+node_modules/
+__pycache__/
+*.pyc
+prototype/config.json
+report.json
+report.md
+.env
+*.key
+.venv/
+dist/
+build/
+experiments.zip
+prototype/janri/target/

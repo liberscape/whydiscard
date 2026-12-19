@@ -1,0 +1,4 @@
+{
+  "libriichi_dir": "../vendor",
+  "weights": "../mortal_298k.pth"
+}

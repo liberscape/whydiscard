@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>为何切</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" id="home"><img src="icon.svg" width="32" height="32" alt="为何切"></button>
+  <div class="top-actions">
+    <button class="ghost with-icon" id="to-home" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7M6.5 10v9h11v-9"/></svg><span></span></button>
+    <select id="lang"></select>
+    <button class="ghost icon" id="open-settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
+    </button>
+  </div>
+</header>
+<main id="main"></main>
+<section class="settings" id="settings" hidden></section>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-modal="true" role="dialog"></aside>
+<div class="tip" id="tip" hidden role="tooltip"></div>
+<script src="guard.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

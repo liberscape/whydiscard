@@ -1,0 +1,821 @@
+"""后端测试。在项目根目录运行：python -m unittest app.tests.test_app -v"""
+import http.client
+import importlib.util
+import json
+import math
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+REAL_MODELS = os.path.join(os.path.expanduser('~'), '.nazekiru', 'models')     # 使用者自己下载的 AI（有才测）
+
+from app import models, service, window
+from app.server import analyses, make_server
+from app.service import Analysis, UserError
+
+
+
+class _home:
+    """临时换成别的 NAZEKIRU_HOME（读使用者真实的模型和组件）"""
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        self.old = os.environ['NAZEKIRU_HOME']
+        os.environ['NAZEKIRU_HOME'] = self.path
+
+    def __exit__(self, *a):
+        os.environ['NAZEKIRU_HOME'] = self.old
+
+
+def read(f):
+    with open(f, encoding='utf-8') as h:
+        return h.read()
+
+
+class 示例牌谱(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.a = Analysis(read(service.DEMO), 2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.a.close()
+
+    def test_每一手都能打开且数据自洽(self):
+        for h in self.a.overview()['hands']:
+            d = self.a.detail(h['round'], h['event'])
+            t = d['table']
+            self.assertAlmostEqual(sum(c['p'] for c in d['candidates']), 1, 6)
+            self.assertEqual(d['candidates'][0]['act'], h['best'])
+            self.assertIn(h['actual'], [c['act'] for c in d['candidates']])
+            self.assertEqual(sum(s['score'] for s in t['seats']) + 1000 * t['kyotaku'], 100000)
+            melds = len(t['seats'][0]['melds'])
+            size = len(t['hand']) + (t['drawn'] is not None) + 3 * melds
+            self.assertIn(size, (13, 14), (h['name'], h['event']))
+            own = t['hand'] + [t['drawn']]
+            for c in d['candidates']:                             # 能切的牌必须在手里
+                if c['act'] in service.engine().ACT[:37]:
+                    self.assertIn(c['act'], own, (h['name'], h['event']))
+            if h['actual'] in ('pon', 'chi_low', 'chi_mid', 'chi_high', 'pass'):
+                self.assertTrue(t['asked'] or t['drawn'], (h['name'], h['event']))
+
+    def test_逐步回放和每一手对得上(self):
+        o = self.a.overview()
+        for i, r in enumerate(o['rounds']):
+            rp = self.a.replay(i)
+            self.assertEqual(len(rp['steps']) + 1, r['steps'])
+            for st in rp['steps']:                                # 点数加供托始终是 10 万
+                self.assertEqual(sum(x['score'] for x in st['seats']) + 1000 * st['kyotaku'], 100000)
+            if i + 1 < len(o['rounds']):                          # 这一局的结束点数就是下一局的开局点数
+                self.assertEqual(rp['end']['scores'], self.a.replay(i + 1)['start'], r['name'])
+        for h in o['hands']:
+            st = self.a.replay(h['round'])['steps'][h['step']]
+            w, me, t = st['what'], st['seats'][0], self.a.detail(h['round'], h['event'])['table']
+            self.assertTrue(w.get('who') == 0 and w['type'] in ('zimo', 'gangzimo', 'chi', 'pon')
+                            or w.get('who') not in (0, None) and w['type'] in ('dapai', 'kakan', 'ankan'), (h['name'], h['event'], w))
+            self.assertEqual(sorted(me['hand'] + [me['drawn']] * bool(me['drawn'])), sorted(t['hand'] + [t['drawn']] * bool(t['drawn'])), (h['name'], h['event']))
+            self.assertEqual(h['score'], me['score'])
+            if h['dealin']:
+                self.assertEqual(o['rounds'][h['round']]['dealin'], 0)
+        self.assertEqual(sum(h['dealin'] for h in o['hands']), sum(r['dealin'] == 0 for r in o['rounds']))
+        with self.assertRaises(UserError):
+            self.a.replay(len(o['rounds']))
+
+    def test_要素表相加等于合计(self):
+        self.assertTrue(self.a.factors)
+        for r, e in self.a.factors:
+            f = self.a.detail(r, e)['factors']
+            self.assertAlmostEqual(f['base'] + sum(x['value'] for x in f['items']), f['total'], 5)
+            self.assertEqual(len(f['combos']), 2 ** len(f['items']))
+            self.assertTrue(all(math.isfinite(c['value']) for c in f['combos']))
+
+    def test_改条件重跑会留下过程记录(self):
+        r, e = next(iter(self.a.factors))
+        f = self.a.detail(r, e)['factors']
+        n = len(self.a.trace)
+        got = self.a.whatif(r, e, f['a'], f['b'], [{'name': '点数拉平', 'edits': [{'op': 'flat_scores'}]},
+                                                 {'name': '写错了谁', 'edits': [{'op': 'unriichi', 'who': '左家'}]}])
+        self.assertAlmostEqual(got['base'], f['total'], 4)
+        self.assertIn('total', got['cases'][0])
+        self.assertIn('who 只能是', got['cases'][1]['error'])
+        self.assertEqual(len(self.a.trace), n + 1)
+        self.assertEqual(self.a.trace[-1]['结果'], got)
+        for bad in ((['9m9'], f['b']), (f['a'], f['a']), ([], f['b'])):
+            with self.assertRaises(UserError):
+                self.a.whatif(r, e, *bad, [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
+
+    def test_坏文件给出中文提示(self):
+        for text in ('', 'abc', '[]', '{}', '{"format":"majsoul-compact-1","rounds":[]}'):
+            with self.assertRaises(UserError):
+                service.parse_record(text)
+        j = json.loads(read(service.DEMO))
+        j['rounds'] = [j['rounds'][0].replace('T', 'X', 1)]
+        with self.assertRaises(UserError) as c:
+            Analysis(json.dumps(j), 0)
+        self.assertIn('不认识的记号', str(c.exception))
+
+
+class 本机服务(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = make_server(0)
+        cls.port = cls.s.server_address[1]
+        threading.Thread(target=cls.s.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.shutdown()
+        cls.s.server_close()
+        while analyses:
+            analyses.popitem()[1].close()
+
+    def ask(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=120)
+        self.addCleanup(c.close)
+        h = {'Content-Type': 'application/json', **{k.replace('_', '-'): v for k, v in headers.items()}}
+        c.request(method, path, None if body is None else json.dumps(body), h)
+        r = c.getresponse()
+        data = r.read()
+        return r.status, (json.loads(data) if 'json' in r.headers['Content-Type'] else data.decode())
+
+    def test_完整流程(self):
+        self.assertEqual(self.ask('GET', '/api/status'), (200, {'problem': None, 'setup': None}))
+        self.assertEqual(self.ask('POST', '/api/inspect', {'demo': True})[1]['rounds'], 9)
+        code, o = self.ask('POST', '/api/analyses', {'demo': True, 'seat': 2})
+        self.assertEqual(code, 200)
+        h = next(h for h in o['hands'] if h['factors'])
+        code, d = self.ask('GET', f'/api/analyses/{o["id"]}/hands/{h["round"]}/{h["event"]}')
+        self.assertEqual((code, d['name']), (200, h['name']))
+        code, t = self.ask('GET', f'/api/analyses/{o["id"]}/trace/export')
+        self.assertEqual((code, len(t)), (200, 5))           # 载入 AI、读牌谱、评估、找难局、拆解
+        self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/factors')[1]['left'], 0)
+        code, ais = self.ask('GET', '/api/ais')
+        self.assertEqual((code, ais['selected'], ais['entries'][0]['name']), (200, [ais['entries'][0]['id']], 'Mortal 298k'))
+        self.assertEqual(self.ask('POST', '/api/ais', {'selected': 'x'})[0], 400)
+        self.assertEqual(ais['max'], 3)
+        self.assertEqual(self.ask('POST', '/api/ais', {'selected': ['a', 'b', 'c', 'd']})[0], 400)   # 最多同时比较 3 个
+        code, ais = self.ask('POST', '/api/ais', {'selected': ['nope', ais['entries'][0]['id']], 'bot': 'C'})
+        self.assertEqual((code, ais['selected'], ais['bot']), (200, [ais['entries'][0]['id']], 'C'))   # 找不到的忽略
+        code, o2 = self.ask('POST', f'/api/analyses/{o["id"]}/redo', {})
+        self.assertEqual((code, o2['total'], o2['seat']), (200, o['total'], 2))
+        self.assertEqual(self.ask('POST', '/api/analyses', {'demo': True, 'seat': 9})[0], 400)
+        self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/hands/0/0')[0], 400)
+        code, r = self.ask('GET', f'/api/analyses/{o["id"]}/rounds/0')
+        self.assertEqual((code, len(r['steps']) + 1), (200, o['rounds'][0]['steps']))
+        self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/rounds/99')[0], 400)
+
+    def test_端口被占用时报错而不是悄悄共用(self):
+        with self.assertRaises(OSError):
+            make_server(self.port)
+
+    def test_能从本机安装雀魂脚本(self):
+        for h in ({}, {'Origin': 'chrome-extension://dhdgffkkebhmkfjojejmpbldmpobfkfo'}):
+            code, text = self.ask('GET', '/majsoul_record_saver.user.js', **h)
+            self.assertEqual((code, text.startswith('// ==UserScript==')), (200, True))
+
+    def test_只接受本机界面的请求(self):
+        self.assertEqual(self.ask('GET', '/api/status', Host='evil.example')[0], 403)
+        self.assertEqual(self.ask('POST', '/api/inspect', {'demo': True}, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.ask('POST', '/api/inspect', {'demo': True}, Content_Type='text/plain')[0], 403)
+        for p in ('/../service.py', '/..%2fservice.py', '/%2e%2e/service.py', '/api/none'):
+            self.assertEqual(self.ask('GET', p)[0], 404, p)
+
+
+class 第一次打开(unittest.TestCase):
+    """没有权重时的引导：放入权重、核对、坏文件不留下"""
+    @classmethod
+    def setUpClass(cls):
+        cls.s = make_server(0)
+        threading.Thread(target=cls.s.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.shutdown()
+        cls.s.server_close()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        h = _home(self.tmp.name)
+        h.__enter__()
+        self.addCleanup(h.__exit__)
+        old = models._default_path
+        models._default_path = lambda: os.path.join(self.tmp.name, 'none.pth')
+        self.addCleanup(setattr, models, '_default_path', old)
+
+    def ask(self, method, path, body=None, kind='application/octet-stream', **headers):
+        c = http.client.HTTPConnection('127.0.0.1', self.s.server_address[1], timeout=120)
+        self.addCleanup(c.close)
+        c.request(method, path, body, {'Content-Type': kind, **headers})
+        r = c.getresponse()
+        data = r.read()
+        return r.status, json.loads(data) if 'json' in r.headers['Content-Type'] else data.decode()
+
+    def left(self):
+        return sorted(os.listdir(os.path.join(self.tmp.name, 'models')))
+
+    def test_放入权重后就能用(self):
+        code, st = self.ask('GET', '/api/status')
+        self.assertEqual((code, st['problem'], st['setup']['file']), (200, None, 'mortal_298k.pth'))
+        self.assertIn('huggingface.co', self.ask('POST', '/api/analyses', b'{"demo": true, "seat": 2}', 'application/json')[1]['error'])
+        with open(os.path.join(service.ROOT, 'mortal_298k.pth'), 'rb') as h:
+            whole = h.read()
+        self.assertEqual(len(whole) >> 20, st['setup']['size_mb'] - 1)                  # 界面说约 125 MB
+        code, e = self.ask('POST', '/api/ais/import?name=' + 'x%20(1).pth', whole)
+        self.assertEqual((code, e['name'], e['known'], e['problem'], e['sha256']), (200, 'Mortal 298k', True, None, service.WEIGHTS_SHA256))
+        self.assertEqual(self.left(), ['.index.json', 'x (1).pth'])
+        self.assertEqual(self.ask('GET', '/api/status')[1], {'problem': None, 'setup': None})
+        self.assertEqual(self.ask('POST', '/api/ais/import?name=y.pth', whole)[1]['id'], e['id'])      # 同一份放两次，只留一份
+        self.assertEqual(self.left(), ['.index.json', 'x (1).pth'])
+
+    def test_坏文件说明原因且不留下(self):
+        with open(os.path.join(service.ROOT, 'mortal_298k.pth'), 'rb') as h:
+            part = h.read(3_000_000)
+        for name, body in (('mortal_298k.pth', part), ('a.pth', b'<html>'), ('a.safetensors', b'x' * 100), ('a.pt', b''), ('a.exe', b'MZ'), ('..%2F..%2Fa.pth', b'x'), ('', b'x')):
+            for lang in ('zh', 'en', 'ja'):
+                code, r = self.ask('POST', f'/api/ais/import?lang={lang}&name={name}', body)
+                self.assertEqual((code, bool(r['error'])), (400, True), name)
+        self.assertEqual([x for x in self.left() if x != '.index.json'], [])
+        self.assertTrue(self.ask('GET', '/api/status')[1]['setup'])
+
+    def test_别的网站不能塞文件(self):
+        self.assertEqual(self.ask('POST', '/api/ais/import?name=a.pth', b'x', Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.ask('POST', '/api/ais/import?name=a.pth', b'x', 'text/plain')[0], 403)
+
+    def test_已经开着窗口时不另开(self):
+        from app import server, window
+        port = self.s.server_address[1]
+        old = dict(server.WINDOW)
+        self.addCleanup(server.WINDOW.update, old)
+        self.assertIsNone(window.show_running(port))                   # 没有窗口（浏览器模式）
+        shown = []
+        server.WINDOW.update(show=lambda: shown.append(1) or True)
+        self.assertEqual((window.show_running(port), shown), ('shown', [1]))
+        server.WINDOW.update(show=None, closing=True)
+        self.assertEqual(window.show_running(port), 'closing')
+        self.assertEqual(self.ask('POST', '/api/show', b'{}', 'application/json', Origin='https://evil.example')[0], 403)
+        with socket.socket() as s:                                     # 占着端口的是别的程序
+            s.bind(('127.0.0.1', 0))
+            self.assertIsNone(window.show_running(s.getsockname()[1]))
+
+    def test_要关连接时告诉浏览器(self):
+        def ask(path, body, kind):
+            c = http.client.HTTPConnection('127.0.0.1', self.s.server_address[1], timeout=10)
+            c.request('POST', path, body, {'Content-Type': kind})
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status, r.getheader('Connection')
+        self.assertEqual(ask('/api/ais/import?name=x.pth', b'bad', 'application/octet-stream'), (400, 'close'))
+        self.assertEqual(ask('/api/inspect', b'{"demo": true}', 'application/json'), (200, None))
+
+    @unittest.skipUnless(sys.platform == 'win32' and importlib.util.find_spec('webview'), '只有 Windows 的窗口需要')
+    def test_窗口不拦截请求(self):
+        """pywebview 换版本后，它挂上的拦截和我们去掉的还得是同一个"""
+        from webview.platforms import edgechromium
+        window.let_requests_through()
+        window.let_requests_through()                                  # 重复调用不会套两层
+        self.assertFalse(hasattr(edgechromium.EdgeChrome.on_webview_ready.original, 'original'))
+        sender = mock.MagicMock()
+        edgechromium.EdgeChrome.on_webview_ready(mock.MagicMock(), sender, mock.Mock(IsSuccess=True))
+        core = sender.CoreWebView2
+        self.assertEqual(core.AddWebResourceRequestedFilter.call_count, 1)
+        self.assertEqual(core.RemoveWebResourceRequestedFilter.call_args_list, core.AddWebResourceRequestedFilter.call_args_list)
+
+    def test_CPU_太旧时说清楚(self):
+        """没有不支持 AVX2 的电脑，用 jaxlib 的原话模拟"""
+        old = service._run, service._load_error
+        self.addCleanup(lambda: (setattr(service, '_run', old[0]), setattr(service, '_load_error', old[1])))
+        service._run = None
+        why = 'This version of jaxlib was built using AVX2 instructions, which your CPU and/or operating system do not support.'
+        with mock.patch.object(service.importlib, 'import_module', side_effect=RuntimeError(why)), self.assertRaises(UserError) as e:
+            service.load()
+        self.assertIn('AVX2', e.exception.args[0])
+        for lang, word in (('zh', 'CPU 太旧'), ('en', 'too old'), ('ja', '古く')):
+            st = self.ask('GET', f'/api/status?lang={lang}')[1]
+            self.assertIn(word, st['problem'])
+            self.assertIsNone(st['setup'])                             # 放了权重也没用，不引导下载
+
+    def test_关于和许可证(self):
+        from app import __version__
+        self.assertEqual(self.ask('GET', '/api/about')[1]['version'], __version__)
+        self.assertIn('GNU AFFERO GENERAL PUBLIC LICENSE', self.ask('GET', '/LICENSE.txt')[1])
+        self.assertIn('majiang-core', self.ask('GET', '/THIRD_PARTY_NOTICES.txt')[1])
+
+
+class 前几局跟着换座位(unittest.TestCase):
+    """剥离“自己是亲家”“接近终局”会整体挪座位、挪局数，会看历史的 AI 拿到的前几局也要跟着变"""
+    def setUp(self):
+        import sys
+        sys.path.insert(0, os.path.join(service.ROOT, 'prototype', 'py'))
+        import gamectx
+        self.g = gamectx
+        sk = lambda k, b='E', h=0: {'type': 'start_kyoku', 'bakaze': b, 'kyoku': k, 'honba': h, 'oya': k - 1, 'scores': [1, 2, 3, 4], 'tehais': [['1m'], ['2m'], ['3m'], ['4m']]}
+        win = {'type': '和', 'delta': [-1000, 1000, 0, 0], 'fin': [0, 3, 3, 4], 'win': [{'seat': 1, 'tsumo': False, 'pai': '5m'}]}
+        self.P = {'rounds': [{'id': 2, 'ev': [{'type': 'start_game'}, sk(1), {'type': 'tsumo', 'actor': 0, 'pai': '9m'}], 'result': win},
+                             {'id': 2, 'ev': [{'type': 'start_game'}, sk(2)], 'result': {'type': '荒牌流局', 'delta': [0, 0, 0, 0]}},
+                             {'id': 2, 'ev': [{'type': 'start_game'}, sk(3), {'type': 'tsumo', 'actor': 2, 'pai': '1p'}], 'result': None}]}
+        self.sk = sk
+
+    def test_不换座位时原样(self):
+        j = {'id': 2, 'ev': self.P['rounds'][2]['ev']}
+        self.assertEqual(self.g.for_case(self.P, 2, j), self.g.prefix(self.P, 2))
+
+    def test_换座位时前几局一起挪(self):
+        j = {'id': 3, 'ev': [{'type': 'start_game'}, self.sk(3)]}            # 自己从 2 家挪到 3 家
+        pre = self.g.for_case(self.P, 2, j)
+        first = pre[0]
+        self.assertEqual(first['tehais'], [['4m'], ['1m'], ['2m'], ['3m']])   # 原来第 s 家的手牌到了第 s+1 家
+        self.assertEqual(first['scores'], [4, 1, 2, 3])
+        self.assertEqual(pre[1], {'type': 'tsumo', 'actor': 1, 'pai': '9m'})
+        hora = next(e for e in pre if e['type'] == 'hora')
+        self.assertEqual((hora['actor'], hora['target']), (2, 1))
+        self.assertEqual(hora['deltas'], [0, -1000, 1000, 0])
+        self.assertEqual(first['oya'], 0)                                     # 局名不动
+
+    def test_挪到更早的局时去掉后面的局(self):
+        j = {'id': 2, 'ev': [{'type': 'start_game'}, self.sk(2)]}            # 东 3 局挪成东 2 局
+        pre = self.g.for_case(self.P, 2, j)
+        self.assertEqual([e['kyoku'] for e in pre if e['type'] == 'start_kyoku'], [1])
+
+
+class _Other:
+    """测试用的第二个 AI：把默认 Mortal 的 Q 值放大并给每张牌加一点偏好，让两个 AI 有时意见不同"""
+    def __init__(self, base, kind='mortal'):
+        self.base, self.kind = base, kind
+
+    def _f(self, Q):
+        import numpy as np
+        Q = Q * 1.6
+        Q[:, :34] += np.linspace(0, 2, 34)
+        return Q
+
+    def logits_at(self, P, points):
+        return self._f(self.base.logits_at(P, points))
+
+    def logits_final(self, js):
+        return self._f(self.base.logits_final(js))
+
+
+class 多个AI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        main = models.chosen()[0]
+        cls.single = Analysis(read(service.DEMO), 2)
+        cls.other = {**main, 'id': 'other', 'name': 'Other', 'default': False, 'engine': _Other(models.engine(main))}
+        cls.a = Analysis(read(service.DEMO), 2, [main, cls.other])
+        cls.assertTrue(cls, cls.a.wait(300))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.single.close()
+        cls.a.close()
+
+    def test_主AI的结果和只用一个AI时相同(self):
+        one, two = self.single.overview(), self.a.overview()
+        strip = lambda h: {k: v for k, v in h.items() if k not in ('bests', 'split')}
+        self.assertEqual([strip(h) for h in two['hands']], one['hands'])
+        self.assertEqual([x['name'] for x in two['ais']], ['Mortal 298k', 'Other'])
+
+    def test_每一手都带着两个AI的看法(self):
+        o = self.a.overview()
+        self.assertTrue(any(h['split'] for h in o['hands']))
+        self.assertTrue(any(not h['split'] for h in o['hands']))
+        for h in o['hands']:
+            d = self.a.detail(h['round'], h['event'])
+            self.assertEqual([x['best'] for x in d['ais']], h['bests'])
+            self.assertEqual(h['split'], len(set(h['bests'])) > 1)
+            for n in range(2):
+                self.assertAlmostEqual(sum(c['by'][n] for c in d['candidates']), 1, places=6)
+                top = max(d['candidates'], key=lambda c: c['by'][n])
+                self.assertEqual((top['act'], top['rank'][n]), (h['bests'][n], 1))
+            self.assertEqual([c['p'] for c in d['candidates']], [c['by'][0] for c in d['candidates']])
+
+    def test_要素表并排且各自相加等于合计(self):
+        self.assertTrue(self.a.factors)
+        for r, e in self.a.factors:
+            f = self.a.detail(r, e)['factors']
+            self.assertEqual(len(f['by']), 2)
+            for x in f['by']:
+                if x['state'] != 'ready':
+                    self.assertEqual(x['state'], 'none')
+                    continue
+                self.assertAlmostEqual(x['base'] + sum(x['items'].values()), x['total'], places=6)
+                self.assertEqual(set(x['items']), {i['name'] for i in f['items']})
+                self.assertEqual(x['prefers'], 'a' if x['best'] in f['a'] else 'b' if x['best'] in f['b'] else 'other')
+            self.assertAlmostEqual(f['by'][0]['total'], f['total'], places=9)
+
+    def test_主AI慢时要素表在后台算(self):
+        slow = {**self.other, 'kind': 'miai', 'engine': _Other(models.engine(models.chosen()[0]), 'miai')}
+        a = Analysis(read(service.DEMO), 2, [slow])
+        try:
+            o = a.overview()
+            hard = [h for h in o['hands'] if h['factors']]
+            self.assertTrue(hard)
+            a.pause()                                       # 去看别的分析时暂停：手上这一项算完就停
+            with a._mx:
+                self.assertTrue(a._mx.wait_for(lambda: not a._running, 60))
+            left = a.factor_status()['left']
+            self.assertGreater(left, 0)
+            time.sleep(0.5)
+            self.assertEqual(a.factor_status()['left'], left)
+            self.assertTrue(a.wait(300))                    # 回来看时接着算
+            self.assertEqual(a.factor_status()['left'], 0)
+            done = [h for h in a.overview()['hands'] if h['factors']]
+            self.assertTrue(all(h['factors']['total'] is not None and 'pending' not in h['factors'] for h in done))
+            self.assertLessEqual({(h['round'], h['event']) for h in done}, {(h['round'], h['event']) for h in hard})
+        finally:
+            a.close()
+
+
+class 自选对比(unittest.TestCase):
+    """使用者自己选两个选择，看各要素的作用。凡是轮到自己选的手都可以"""
+    @classmethod
+    def setUpClass(cls):
+        main = models.chosen()[0]
+        cls.a = Analysis(read(service.DEMO), 2)
+        cls.two = Analysis(read(service.DEMO), 2, [main, {**main, 'id': 'other', 'name': 'Other', 'default': False, 'engine': _Other(models.engine(main))}])
+        cls.assertTrue(cls, cls.two.wait(300))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.a.close()
+        cls.two.close()
+
+    def same(self, x, y, tol=1e-3):
+        self.assertEqual((x['a'], x['b'], len(x['items'])), (y['a'], y['b'], len(y['items'])))
+        for k in ('total', 'base', 'noise'):
+            self.assertAlmostEqual(x[k], y[k], delta=tol)
+        for p in x['items']:
+            q = next(q for q in y['items'] if q['name'] == p['name'])
+            self.assertAlmostEqual(p['value'], q['value'], delta=tol)
+            self.assertAlmostEqual(p['single'], q['single'], delta=tol)
+        for p, q in zip(x['combos'], y['combos']):
+            self.assertEqual(p['removed'], q['removed'])
+            self.assertAlmostEqual(p['value'], q['value'], delta=tol)
+
+    def test_选默认的两边时和默认要素表一样(self):
+        n = 0
+        for a in (self.a, self.two):
+            for key in a.factors:
+                f = a.detail(*key)['factors']
+                if len(f['a']) == len(f['b']) == 1:
+                    n += 1
+                    g = a.compare(*key, f['a'][0], f['b'][0])
+                    self.same(g, f)
+                    self.assertEqual((g['attack_defense'], g['attack'], g['cold']), (f['attack_defense'], f['attack'], f['cold']))
+                    for x, y in zip(g.get('by', []), f.get('by', [])):
+                        self.assertEqual((x['state'], x['prefers']), (y['state'], y['prefers']))
+                        self.assertAlmostEqual(x['total'], y['total'], delta=1e-3)
+        self.assertGreater(n, 4)
+
+    def test_换一对牌和直接重跑一样_反过来正负相反(self):
+        key = next(iter(self.a.factors))
+        acts = [c['act'] for c in self.a.detail(*key)['candidates']][:4]
+        run, q = service.engine(), self.a.V[key]
+        for i, x in enumerate(acts):
+            for y in acts[i + 1:]:
+                f = self.a.compare(*key, x, y)
+                m, sd = run.balance(q['all'], [([x], [y])] * len(q['all']))
+                t = run.table(m, sd[0], q['F'])
+                self.assertAlmostEqual(f['total'], t['total'], delta=1e-3)
+                self.assertAlmostEqual(f['noise'], t['noise'], delta=1e-3)
+                for p in f['items']:
+                    self.assertAlmostEqual(p['value'], t['shapley'][p['name']], delta=1e-3)
+                self.assertAlmostEqual(f['base'] + sum(p['value'] for p in f['items']), f['total'], places=6)
+                self.assertAlmostEqual(self.a.compare(*key, y, x)['total'], -f['total'], places=6)
+
+    def test_每一种选择都能比而且不会变成攻防难局(self):
+        before = [h['factors'] for h in self.a.overview()['hands']]
+        kinds = {}
+        for h in self.a.overview()['hands']:
+            d = self.a.decisions[h['round'], h['event']]
+            k = 'reach+' if h['after_reach'] else 'call' if 'pass' in d['q'] else 'special' if set(d['q']) & {'reach', 'kan', 'hora'} else 'tile'
+            kinds.setdefault(k, []).append(h)
+        self.assertLessEqual({'call', 'special', 'tile'}, set(kinds))
+        for k, hands in kinds.items():
+            for h in hands[:3]:
+                at = h['round'], h['event']
+                q = self.a.decisions[at]['q']
+                for x, y in [(h['actual'], next(c for c in q if c != h['actual'])), tuple(q)[-2:]]:
+                    f = self.a.compare(*at, x, y, wait=60)
+                    self.assertAlmostEqual(f['combos'][0]['value'], q[x] - q[y], delta=.7, msg=(k, at, x, y))        # 原局面，六种花色的平均和只算一次的差一点点
+                    self.assertAlmostEqual(f['base'] + sum(p['value'] for p in f['items']), f['total'], places=6)
+        self.assertEqual([h['factors'] for h in self.a.overview()['hands']], before)
+        self.assertEqual(self.a.factor_status()['left'], 0)
+
+    def test_几个AI各有一张表(self):
+        key = next(k for k in self.two.decisions if k not in self.two.V)
+        x, y = list(self.two.decisions[key]['q'])[:2]
+        self.two.compare(*key, x, y)
+        self.assertTrue(self.two.wait(60))
+        f = self.two.compare(*key, x, y)
+        self.assertEqual([b['state'] for b in f['by']], ['ready', 'ready'])
+        for b in f['by']:
+            self.assertAlmostEqual(b['base'] + sum(b['items'].values()), b['total'], places=6)
+            self.assertEqual(b['prefers'], 'a' if b['best'] == x else 'b' if b['best'] == y else 'other')
+
+    def test_冷门的选择会标出来(self):
+        seen = 0
+        for key, d in self.two.decisions.items():
+            if key not in self.two.V:
+                continue
+            c = self.two.detail(*key)['candidates']
+            x, y = c[0]['act'], c[-1]['act']
+            f = self.two.compare(*key, x, y)
+            want = [n for n in range(2) if c[-1]['by'][n] < service.COLD]
+            self.assertEqual([r['ais'] for r in f['cold'] if r['side'] == 'b'], [want] if want else [])
+            seen += bool(want)
+        self.assertGreater(seen, 0)
+
+    def test_选得不对时拒绝(self):
+        key = next(iter(self.a.factors))
+        x = next(iter(self.a.decisions[key]['q']))
+        for a, b in ((x, x), (x, 'chi_low'), ('没有这个', x)):
+            with self.assertRaises(UserError):
+                self.a.compare(*key, a, b)
+        with self.assertRaises(UserError):
+            self.a.compare(0, 9999, x, x)
+
+    def test_慢的AI先说在算再给结果(self):
+        main = models.chosen()[0]
+        a = Analysis(read(service.DEMO), 2, [{**main, 'kind': 'miai', 'engine': _Other(models.engine(main), 'miai')}])
+        self.addCleanup(a.close)
+        key = next(k for k in a.decisions if k not in a.V)
+        x, y = list(a.decisions[key]['q'])[:2]
+        f = a.compare(*key, x, y, wait=0)
+        self.assertTrue(f['pending'])
+        self.assertEqual((f['a'], f['b']), ([x], [y]))
+        self.assertIn(key, [k for k, _ in a._queue[:1]] + [a._busy and a._busy[0]])          # 排到最前面
+        a.compare(*key, x, y, wait=0)
+        self.assertLessEqual([k for k, _ in a._queue].count(key), 1)                          # 重复问不会重复排
+        end = time.monotonic() + 60
+        while a.compare(*key, x, y).get('pending'):
+            self.assertLess(time.monotonic(), end)
+
+
+@unittest.skipUnless(os.path.isdir(REAL_MODELS), '没有下载其他 AI')
+class 真实的其他AI(unittest.TestCase):
+    """使用者下载过的 AI：能认出来，并且每一手的合法动作和 libriichi 一致。
+    要额外运行环境（组件）的 AI 用使用者装好的组件；没装的跳过"""
+    @classmethod
+    def setUpClass(cls):
+        cls.home = os.path.dirname(REAL_MODELS)
+        with _home(cls.home):
+            cls.entries = [e for e in models.scan() if not e['default']]
+
+    def test_认得出来(self):
+        for e in self.entries:
+            if e['need']:
+                continue                                  # 还没装运行环境
+            self.assertIsNone(e['problem'], e['file'])
+            self.assertTrue(e['known'], e['file'])
+
+    def test_合法动作一致(self):
+        import json as j
+        run = service.engine()
+        import numpy as np
+        import mortal_net
+        a = Analysis(read(service.DEMO), 2)
+        try:
+            pts, masks = [], []
+            for ri, r in enumerate(a.P['rounds']):
+                s = mortal_net.PlayerState(r['id'])
+                for i, e in enumerate(r['ev'][1:], 1):
+                    if s.update(j.dumps(e)).can_act:
+                        m = s.encode_obs(4, False)[1].astype(bool)
+                        if m.sum() > 1:
+                            pts.append((ri, i))
+                            masks.append(m)
+            masks = np.array(masks)
+            for e in self.entries:
+                if e['need'] or e['problem']:
+                    continue
+                with _home(self.home):
+                    Q = models.engine(e).logits_at(a.P, pts)
+                answered = np.isfinite(Q).any(1)
+                # Akochan 偶尔在第一巡给不出比较（只回一个选项），记为“没有给出选择”；其余 AI 每一手都要有
+                self.assertGreaterEqual(answered.mean(), 0.95 if e['kind'] == 'akochan' else 1.0, e['name'])
+                self.assertTrue((np.isfinite(Q)[answered] == masks[answered]).all(), e['name'])
+        finally:
+            a.close()
+            with _home(self.home):
+                for kind in ('riichilm', 'akochan', 'miai'):
+                    models.forget(kind)
+        self.assertTrue(run)
+
+
+class 组件(unittest.TestCase):
+    """按需安装的组件：状态能读，参数不对时拒绝，不会真的去下载"""
+    def test_状态(self):
+        from app import components
+        s = components.status()
+        self.assertEqual(set(s), {'gpu', 'variants', 'riichilm', 'akochan', 'job'})
+        self.assertEqual(set(s['variants']), {'cpu', 'cu130', 'cu126'})
+        self.assertFalse(s['riichilm']['installed'])                 # 测试用的空目录里没有装
+
+    def test_参数不对时拒绝(self):
+        from app import components
+        with self.assertRaises(ValueError):
+            components.install('nothing', 'cpu')
+        with self.assertRaises(ValueError):
+            components.install('riichilm', 'cu999')
+        with self.assertRaises(ValueError):
+            components.remove('nothing')
+
+    def test_没装时要提示安装(self):
+        """RiichiLM 的权重在、运行环境没装：列出来，但标明要先安装"""
+        import shutil
+        src = os.path.join(REAL_MODELS, 'riichilm')
+        if not os.path.isdir(src):
+            self.skipTest('没有下载 RiichiLM')
+        d = models.folder() / 'riichilm-test'
+        d.mkdir(exist_ok=True)
+        for f in os.listdir(src):
+            if f.endswith('.json'):
+                shutil.copy(os.path.join(src, f), d / f)
+                pt = os.path.join(src, f[:-5] + '.pt')
+                if os.path.exists(pt):
+                    os.link(pt, d / (f[:-5] + '.pt')) if os.name == 'nt' else os.symlink(pt, d / (f[:-5] + '.pt'))
+        try:
+            e = [x for x in models.scan(force=True) if x['kind'] == 'riichilm']
+            self.assertTrue(e)
+            self.assertEqual(e[0]['need'], 'riichilm')
+            self.assertTrue(e[0]['problem'])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+            models.scan(force=True)
+
+
+class 图标(unittest.TestCase):
+    def test_文件和生成脚本一致(self):
+        """改了 packaging/make_icon.py 要重新运行；ico 里要有标题栏和任务栏正好用到的尺寸"""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('make_icon', os.path.join(service.ROOT, 'packaging', 'make_icon.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        web = os.path.join(service.ROOT, 'app', 'web')
+        self.assertEqual(read(os.path.join(web, 'icon.svg')), m.svg())
+        with open(os.path.join(web, 'icon.ico'), 'rb') as f:
+            b = f.read()
+        found = {}
+        for i in range(int.from_bytes(b[4:6], 'little')):
+            e = b[6 + 16 * i:22 + 16 * i]
+            at, size = int.from_bytes(e[12:16], 'little'), int.from_bytes(e[8:12], 'little')
+            found[e[0] or 256] = b[at:at + size]
+        self.assertEqual(tuple(found), m.SIZES)
+        for n in (16, 24, 32):
+            self.assertEqual(found[n], m.png(m.raster(n)), n)
+
+
+class 牌谱记录(unittest.TestCase):
+    """分析过的牌谱存在本机，能回看（不重新评估）、能删除"""
+    def setUp(self):
+        from app import history
+        self.h = history
+        home = tempfile.TemporaryDirectory(prefix='nazekiru-history-')
+        self.addCleanup(home.cleanup)
+        h = _home(home.name)
+        h.__enter__()
+        self.addCleanup(h.__exit__)
+
+    def test_存下来再打开结果一样(self):
+        a = Analysis(read(service.DEMO), 2, remember=True)
+        at = next(iter(a.factors))
+        a.answers[at] = [{'question': '为什么', 'text': '因为', 'a': service.join([service.T('对面立直')]), 'tests': []}]
+        one, detail, trace = a.overview(), a.detail(*at), list(a.trace)
+        a.close()
+        rows = self.h.rows()
+        self.assertEqual((len(rows), rows[0]['id'], rows[0]['total'], rows[0]['left'], rows[0]['asked']), (1, a.id, one['total'], 0, 1))
+        self.assertEqual((rows[0]['score'], rows[0]['ais']), (one['rounds'][-1]['end'], ['Mortal 298k']))
+        self.assertIn(rows[0]['place'], (1, 2, 3, 4))
+        x = self.h.load(a.id)
+        load, models.engine = models.engine, lambda e: self.fail('回看时不该载入 AI')
+        try:
+            b = Analysis(x['record'], x['seat'], saved=x)
+        finally:
+            models.engine = load
+        self.addCleanup(b.close)
+        self.assertEqual(json.dumps(b.overview(), default=float), json.dumps(one, default=float))
+        self.assertEqual(json.dumps(b.detail(*at), default=float), json.dumps(detail, default=float))
+        self.assertEqual(b.answers[at][0]['a'].to('en'), service.T('对面立直').to('en'))      # 存过以后仍能换语言
+        self.assertEqual([t['步骤'].to('ja') for t in b.trace], [t['步骤'].to('ja') for t in trace])
+        c = detail['candidates']
+        r = b.whatif(*at, [c[0]['act']], [c[1]['act']], [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])     # 用到时才载入 AI
+        self.assertIn('total', r['cases'][0])
+
+    def test_自选对比的结果也会存(self):
+        a = Analysis(read(service.DEMO), 2, remember=True)
+        hard, key = next(iter(a.factors)), next(k for k in a.decisions if k not in a.V)
+        pairs = [(k, *list(a.decisions[k]['q'])[:2]) for k in (hard, key)]
+        want = [a.compare(*k, x, y, wait=60) for k, x, y in pairs]
+        a.close()
+        x = self.h.load(a.id)
+        load, models.engine = models.engine, lambda e: self.fail('回看时不该载入 AI')
+        try:
+            b = Analysis(x['record'], x['seat'], saved=x)
+            self.addCleanup(b.close)
+            self.assertEqual([json.dumps(b.compare(*k, x_, y)) for k, x_, y in pairs], [json.dumps(w) for w in want])
+        finally:
+            models.engine = load
+        x.pop('scores')                                               # 以前存的记录没有这一项：要看时重算那一手
+        c = Analysis(x['record'], x['seat'], saved=x)
+        self.addCleanup(c.close)
+        self.assertEqual(c.factor_status()['left'], 0)
+        one = json.dumps(c.overview(), default=float)
+        for (k, x_, y), w in zip(pairs, want):
+            self.assertAlmostEqual(c.compare(*k, x_, y, wait=60)['total'], w['total'], delta=1e-3)
+        self.assertEqual(json.dumps(c.overview(), default=float), one)
+        x['ais'][0].update(id='不存在了', file='Z:/nothing.pth')
+        d = Analysis(x['record'], x['seat'], saved=x)
+        self.addCleanup(d.close)
+        self.assertTrue(d.compare(*key, *pairs[1][1:], wait=60)['gone'])       # AI 不在了：说清楚，不报错
+
+    def test_没算完的要素表回看时接着算(self):
+        main = models.chosen()[0]
+        slow = {**main, 'kind': 'miai', 'engine': _Other(models.engine(main), 'miai')}
+        a = Analysis(read(service.DEMO), 2, [slow], remember=True)
+        a.pause()
+        with a._mx:
+            self.assertTrue(a._mx.wait_for(lambda: not a._running, 60))
+        left = a.factor_status()['left']
+        self.assertGreater(left, 0)
+        a.close()
+        x = self.h.load(a.id)
+        b = Analysis(x['record'], x['seat'], saved=x)
+        self.addCleanup(b.close)
+        self.assertTrue(b.wait(300))
+        self.assertTrue(b.factors)
+        b.close()
+        self.assertEqual(self.h.rows()[0]['left'], 0)                 # 算完又存了一次
+        x['ais'][0].update(id='不存在了', file='Z:/nothing.pth')         # 当时的 AI 已经删掉
+        c = Analysis(x['record'], x['seat'], saved=x)
+        self.addCleanup(c.close)
+        self.assertEqual(c.factor_status()['left'], 0)
+        gone = [k for k, v in c.T.items() if v[0] == 'gone']
+        self.assertEqual(len(gone), left)
+        self.assertTrue(c.detail(*gone[0])['factors']['gone'])
+        with self.assertRaises(UserError):
+            c.whatif(*gone[0], ['1m'], ['2m'], [{'name': 'x', 'edits': []}])
+
+    def test_坏掉的记录不影响其余的(self):
+        d = self.h.root() / 'aaaaaaaaaaaa'
+        d.mkdir(parents=True)
+        (d / 'meta.json').write_text('{', encoding='utf-8')
+        (d / 'data.json.gz').write_bytes(b'x')
+        self.assertEqual(self.h.rows(), [])
+        self.assertIsNone(self.h.load('aaaaaaaaaaaa'))
+        self.assertIsNone(self.h.load('../../x'))
+        self.h.remove('../..')                                       # 编号不对的一律不动
+        self.assertTrue(d.exists())
+
+    def test_接口(self):
+        s = make_server(0)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+
+        def ask(method, path, body=None):
+            c = http.client.HTTPConnection('127.0.0.1', s.server_address[1], timeout=120)
+            c.request(method, path, None if body is None else json.dumps(body), {'Content-Type': 'application/json'})
+            r = c.getresponse()
+            x = json.loads(r.read())
+            c.close()
+            return r.status, x
+        self.assertEqual(ask('GET', '/api/history')[1]['items'], [])
+        ask('POST', '/api/analyses', {'demo': True, 'seat': 2, 'remember': True})
+        self.assertEqual(ask('GET', '/api/history')[1]['items'], [])            # 示例不记
+        mine = {**json.loads(read(service.DEMO)), 'names': ['甲', '乙', '丙', '丁']}
+        _, off = ask('POST', '/api/analyses', {'text': json.dumps(mine), 'seat': 1})
+        self.assertEqual(ask('GET', '/api/history')[1]['items'], [])            # 设置里关掉了就不记
+        _, o = ask('POST', '/api/analyses', {'text': json.dumps(mine), 'seat': 1, 'remember': True})
+        x = ask('GET', '/api/history')[1]
+        self.assertEqual([(i['id'], i['names'][i['seat']]) for i in x['items']], [(o['id'], '乙')])
+        h = next(h for h in o['hands'] if not h['factors'] and not h['same'])
+        path = f'/api/analyses/{o["id"]}/hands/{h["round"]}/{h["event"]}/compare/'
+        for _ in range(60):
+            code, f = ask('GET', path + f'{h["actual"]}/{h["best"]}')
+            if not f.get('pending'):
+                break
+        self.assertEqual((code, f['a'], f['b']), (200, [h['actual']], [h['best']]))
+        self.assertLess(f['total'], 0)                                          # 负数支持 AI 首选
+        self.assertEqual(ask('GET', path + f'{h["best"]}/{h["best"]}')[0], 400)
+        analyses.pop(o['id']).close()                                           # 相当于程序重启
+        self.assertEqual(ask('GET', f'/api/analyses/{o["id"]}')[1], o)
+        self.assertEqual(ask('POST', f'/api/history/{o["id"]}/delete', {})[1]['items'], [])
+        self.assertEqual(ask('GET', f'/api/analyses/{o["id"]}')[0], 400)
+        self.assertFalse((self.h.root() / o['id']).exists())
+        ask('POST', '/api/analyses', {'text': json.dumps(mine), 'seat': 1, 'remember': True})
+        self.assertEqual(ask('POST', '/api/history/clear', {})[1]['items'], [])
+        while analyses:
+            analyses.popitem()[1].close()
+
+
+if __name__ == '__main__':
+    unittest.main()

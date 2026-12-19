@@ -1,0 +1,34 @@
+基准: null
+  故意弄坏 第5张 => 第5张z1
+  故意弄坏 手里没有 => 手里没有z5
+  故意弄坏 立直后手切 => 立直后手切
+  故意弄坏 点数 => 点数合计不对
+  故意弄坏 副露不符 => 副露对不上弃牌
+  原谱不合法 confusing_nakis_4.json p0555+
+  原谱不合法 double_ron.json 点数合计不对
+  原谱不合法 kyushukyuhai.json 点数合计不对
+  原谱不合法 ryukyoku.json 点数合计不对
+{
+  rounds: 23,
+  conv_fail: [
+    'confusing_nakis_0.json:draw is call 4242p42',
+    'confusing_nakis_1.json:draw is call 17p1717',
+    'confusing_nakis_2.json:draw is call 21p2121',
+    'confusing_nakis_3.json:draw is call 47p4747',
+    'confusing_nakis_5.json:draw is call 4242p42',
+    'confusing_nakis_6.json:draw is call 272727m27'
+  ],
+  pos: 653,
+  orig_bad: 4
+} 引擎与真人一致率 0.579
+{
+  '删立直': { '可用': 54, '不合法': 0, '原因': {} },
+  '删立直并抹痕迹': { '可用': 54, '不合法': 0, '原因': {} },
+  '清空宝牌': { '可用': 653, '不合法': 0, '原因': {} },
+  '改成没人切过': { '可用': 365, '不合法': 0, '原因': {} },
+  '改成现物': { '可用': 50, '不合法': 0, '原因': {} },
+  '去掉安全依据': { '可用': 25, '不合法': 0, '原因': {} },
+  '点数拉平': { '可用': 464, '不合法': 0, '原因': {} },
+  '手切摸切翻转': { '可用': 639, '不合法': 0, '原因': {} },
+  '花色对调': { '可用': 653, '不合法': 0, '原因': {} }
+}

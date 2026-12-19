@@ -1,0 +1,4 @@
+const X=require('./cxlib'),{C}=X,fs=require('fs');const P=JSON.parse(fs.readFileSync('cx/pred.json')),cs=JSON.parse(fs.readFileSync('cx/b_v.json')),pk=JSON.parse(fs.readFileSync('cx/pick.json'));const fx=fs.openSync('cx/llm.mj','w');
+for(const e of P.edits){const c=cs[pk[e.p-1]],l=c.l;const v=C.view(JSON.parse(fs.readFileSync(`data/${c.gf}.jsonl`,'utf8').split('\n')[c.g]).log[c.r],l,c.i-1);const m=C.clone(v);if(e.defen){e.defen.forEach((x,k)=>m[0].qipai.defen[(l+k)%4]=x);const t=e.defen.reduce((a,b)=>a+b)+1000*m[0].qipai.lizhibang;if(t!=100000)console.log('点数合计',e.t,t)}
+ if(e.river){const[s,n,t]=e.river;const k=(l+s)%4;let q=-1;for(let i=0;i<m.length;i++)if(m[i].dapai&&m[i].dapai.l==k&&++q==n){m[i].dapai.p=t+m[i].dapai.p.slice(2);break}}e.bad=C.ok(m,l);fs.writeSync(fx,JSON.stringify(X.toMjai(m,l))+'\n')}
+fs.writeFileSync('cx/pred_v.json',JSON.stringify(P));console.log(P.edits.map(e=>e.bad).filter(x=>x));

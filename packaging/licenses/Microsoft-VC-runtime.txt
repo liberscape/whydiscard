@@ -1,0 +1,10 @@
+python\msvcp140.dll, python\vcruntime140.dll, python\vcruntime140_1.dll
+Microsoft Visual C++ 2015-2022 Runtime. Copyright (C) Microsoft Corporation. All rights reserved.
+
+These files are unmodified "Distributable Code" from the Visual Studio 2022 redistributable folder (VC\Redist\MSVC)
+and from the official Python package. They are included only so that the Python packages in this folder can run, and
+remain subject to the Microsoft Visual Studio license terms:
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+https://visualstudio.microsoft.com/license-terms/
+
+They are not covered by this project's AGPL license (they are system libraries of the compiler used to build it).

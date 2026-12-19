@@ -1,0 +1,5 @@
+# 文本在仓库里和检出后都用 LF，不受各人电脑的 git 设置影响：
+# 图标的测试要求 icon.svg 和生成脚本的输出逐字节一致，.sh 有 CRLF 就跑不了
+* text=auto eol=lf
+*.png binary
+*.ico binary
