@@ -250,7 +250,7 @@ class 三语全程(Base):
                 clean('ja', json.dumps(call('GET', f'analyses/{o["id"]}/trace/export', 'ja'), ensure_ascii=False, indent=1), '导出的过程记录')
         # 切换语言后，已有的记录跟着变；键保持不变，界面靠它判断
         zh, en = (call('GET', f'analyses/{o["id"]}/trace', c)['trace'] for c in ('zh', 'en'))
-        self.assertEqual([x['步骤'] for x in zh[:2]], ['载入日麻 AI', '读取牌谱并检查是否合法'])
+        self.assertEqual([x['步骤'] for x in zh[:2]], ['读取牌谱并检查是否合法', '载入日麻 AI'])
         self.assertIsNone(HAN.search(en[0]['步骤']))
         self.assertEqual([list(x) for x in zh], [list(x) for x in en])
         # 不合法的改动，报错也要翻译

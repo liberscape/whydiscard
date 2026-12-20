@@ -142,9 +142,10 @@ class 组件(临时目录):
         super().setUp()
         self.c = components.root() / 'riichilm'
         self.put(self.c, 'cpu')
-        p = mock.patch.object(components, '_uv', return_value='uv')
-        p.start()
-        self.addCleanup(p.stop)
+        for name, value in (('_uv', 'uv'), ('akochan', None)):      # Akochan 和这里无关，而且查它要先装好 jax
+            p = mock.patch.object(components, name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
         components.JOB.clear()
         components.JOB.update(log=[], done=True)
 
