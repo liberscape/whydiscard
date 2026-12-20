@@ -26,6 +26,7 @@ The installer also contains the third-party components below. Their full license
 | cffi, pycparser | 2.1.1, 3.12 | MIT-0, BSD-3-Clause | https://cffi.readthedocs.io/ |
 | bottle | 0.13.5 | MIT | https://bottlepy.org/ |
 | proxy_tools | 0.1.0 | BSD | https://github.com/jtushman/proxy_tools |
+| certifi (Mozilla's root certificates), unmodified | 2026.11.20 | MPL-2.0 | https://github.com/certifi/python-certifi |
 | typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
 | Microsoft Visual C++ runtime | 14.x | Microsoft Visual Studio license terms (redistributable files) | https://learn.microsoft.com/visualstudio/releases/2022/redistribution |
 | Rust crates compiled into the two libraries | listed in `licenses/rust-crates.txt` | MIT, Apache-2.0, BSD-2-Clause, BSL-1.0, Zlib, 0BSD, Unlicense | https://crates.io/ |

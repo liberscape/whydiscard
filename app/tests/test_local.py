@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from app import __main__ as start
-from app import components, local, server, service, update, window
+from app import components, local, net, server, service, update, window
 from app.server import make_server
 from app.tests.test_app import _home
 
@@ -195,6 +195,25 @@ class 检查更新(临时目录):
         self.assertEqual(self.ask(self.port, 'GET', '/api/about')[0], 200)
         self.assertEqual(self.ask(self.port, 'GET', '/api/update')[0], 404)
         self.assertEqual(self.seen, [])
+
+
+class 联网(unittest.TestCase):
+    def test_系统缺根证书时用自带的(self):
+        """刚装好的 Windows 就是这样：系统里没有 GitHub 等网站要的根证书"""
+        try:
+            import certifi  # noqa: F401
+        except ImportError:
+            self.skipTest('没装 certifi')
+        with mock.patch('ssl.SSLContext.load_default_certs'):
+            names = {v for c in net.context().get_ca_certs() for x in c['subject'] for k, v in x if k == 'commonName'}
+        self.assertTrue({'USERTrust ECC Certification Authority', 'ISRG Root X1', 'GTS Root R4'} <= names)
+
+    def test_对外联网都走同一处(self):
+        for f in (service.ROOT + '/app/' + n for n in os.listdir(service.ROOT + '/app') if n.endswith('.py')):
+            with open(f, encoding='utf-8') as h:
+                s = h.read()
+            if not f.endswith(('net.py', 'window.py')):      # window.py 只连本机
+                self.assertNotRegex(s, r'urlopen\(|build_opener\(', f)
 
 
 class 组件(临时目录):

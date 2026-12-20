@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import i18n, local, prompts
+from . import i18n, local, net, prompts
 from .i18n import T
 from .service import UserError
 
@@ -166,7 +166,7 @@ def _open(cfg, body):
         headers['Authorization'] = 'Bearer ' + cfg['key']
     handlers = [_NoRedirect] + ([urllib.request.ProxyHandler({})] if _is_local(cfg['base_url']) else [])
     req = urllib.request.Request(url, json.dumps(body, ensure_ascii=False).encode(), headers)
-    return urllib.request.build_opener(*handlers).open(req, timeout=TIMEOUT)
+    return net.opener(*handlers).open(req, timeout=TIMEOUT)
 
 
 def _split_think(text):

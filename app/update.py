@@ -7,7 +7,7 @@ import re
 import urllib.error
 import urllib.request
 
-from . import REPO, __version__
+from . import REPO, __version__, net
 from .i18n import T
 from .service import UserError
 
@@ -26,7 +26,7 @@ def _number(version):
 def check():
     req = urllib.request.Request(REPO + '/releases/latest', method='HEAD', headers={'User-Agent': 'WhyDiscard'})
     try:
-        with urllib.request.build_opener(_Stay).open(req, timeout=TIMEOUT):
+        with net.opener(_Stay).open(req, timeout=TIMEOUT):
             to = ''
     except urllib.error.HTTPError as e:
         to = e.headers.get('Location') or '' if e.code in (301, 302, 303, 307, 308) else ''

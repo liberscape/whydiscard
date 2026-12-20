@@ -18,6 +18,7 @@ SHA-256: `{sha256}`
 - 0.1.0 把 LLM 的 key 以明文存在 `llm.json` 里。现在用你的 Windows 账号加密保存，升级后第一次打开时，旧的会自动转换。如果你把这个文件发给过别人，或备份到了别处，建议到服务商那里换一个新 key。
 
 **修复：打不开、卡住、丢东西**
+- 在刚装好的 Windows 上，安装额外组件、连接 OpenAI 等部分 LLM 服务商时会报连不上。原因是系统缺少根证书，不是你的网络有问题。现在软件自带一份。
 - 默认端口被 Windows 保留时，0.1.0 会打不开（开着 Hyper-V、WSL 的电脑常遇到）。现在会自动换一个端口。
 - 换了端口后，界面设置会像全丢了一样。现在设置存在数据文件夹里，以前的自动搬过来。
 - 后台计算要素表时出错，界面会一直等下去。现在会说明原因，接着算别的手，也可以点“再算一次”。
@@ -78,6 +79,7 @@ This version mainly fixes problems. **To upgrade from 0.1.0**, close the app and
 - Version 0.1.0 stored your LLM key as plain text in `llm.json`. The key is now encrypted with your Windows account, and an old key is converted the first time you open the new version. If you ever sent that file to someone or backed it up elsewhere, we recommend replacing the key with your provider.
 
 **Fixed: not starting, hanging, losing things**
+- On a newly installed Windows, installing extra components or connecting to some LLM providers such as OpenAI failed with a connection error. The cause was missing root certificates in Windows, not your network. The app now includes its own set.
 - Version 0.1.0 could not start if Windows had reserved its default port, which is common on PCs with Hyper-V or WSL. The app now switches to another port.
 - After a port change, all display settings seemed to be lost. They are now kept in the data folder, and your old settings are moved there.
 - If an error occurred while a factor table was being calculated, the app kept waiting forever. It now shows the reason, carries on with the other decisions and lets you click "Try again".
@@ -138,6 +140,7 @@ Other known limits are listed in the [README](https://github.com/liberscape/whyd
 - 0.1.0 は LLM のキーを暗号化せずに `llm.json` に保存していました。今後は Windows アカウントで暗号化して保存します。以前のキーは、更新後に初めて開いたときに自動で変換します。このファイルを人に送ったり、別の場所にバックアップしたりしたことがある場合は、提供元で新しいキーに替えることをおすすめします。
 
 **修正：開かない、止まる、消える**
+- インストールしたばかりの Windows では、追加コンポーネントのインストールや OpenAI など一部の LLM 提供元への接続が「接続できない」エラーになりました。原因はネットワークではなく、Windows にルート証明書が不足していたことです。ソフトに証明書を同梱しました。
 - 既定のポートが Windows に予約されていると、0.1.0 は開けませんでした（Hyper-V や WSL を使っている PC でよく起こります）。自動で別のポートに切り替えるようにしました。
 - ポートが変わると、画面の設定がすべて消えたように見えました。設定をデータフォルダーに保存するようにし、以前の設定も自動で移します。
 - 要素表の計算中にエラーが起きると、画面が待機したままになりました。理由を表示してほかの局面の計算を続け、「もう一度計算する」も選べるようにしました。

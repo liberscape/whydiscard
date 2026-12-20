@@ -1,3 +1,4 @@
 numpy>=2      # 云端测试用 2.5.3
 jax>=0.4.30   # 云端测试用 0.12.1，CPU 版即可
 pywebview>=6  # 独立窗口（app/window.py）；没装时自动改用浏览器。云端未测，本机用 6.2.1
+certifi       # 根证书（app/net.py）；没装时只用系统自带的，刚装好的 Windows 上可能连不上 GitHub 等网站

@@ -20,7 +20,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import local, models
+from . import local, models, net
 from .i18n import T, join
 
 UV = {'version': '0.14.0', 'url': 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip',
@@ -143,7 +143,7 @@ def _download(url, dest, sha256=None, label=''):
     import hashlib
     req = urllib.request.Request(url, headers={'User-Agent': 'WhyDiscard'})
     h = hashlib.sha256()
-    with urllib.request.urlopen(req, timeout=60) as r, open(dest, 'wb') as f:
+    with net.opener().open(req, timeout=60) as r, open(dest, 'wb') as f:
         total = int(r.headers.get('Content-Length') or 0)
         done, last = 0, 0
         while True:
