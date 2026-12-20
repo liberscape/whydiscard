@@ -29,7 +29,8 @@
     '不认识的牌谱格式 {x}': ['unknown log format {x}', '対応していない牌譜形式です {x}'],
     '三人麻将暂不支持': ['three-player games are not supported yet', '三人麻雀にはまだ対応していません'],
     '回复里没有牌谱数据': ['the response contains no game log', '応答に牌譜データがありません'],
-    '牌谱已保存：{x} 局': ['Game log saved, hands: {x}', '牌譜を保存しました：{x}局'],
+    '牌谱数据下载失败（HTTP {x}）': ['could not download the log data (HTTP {x})', '牌譜データをダウンロードできませんでした（HTTP {x}）'],
+    '牌谱已保存：{x} 局': ['Game log saved, rounds: {x}', '牌譜を保存しました：{x}局'],
     '牌谱保存失败：{x}': ['Could not save the game log: {x}', '牌譜を保存できませんでした：{x}'],
   };
   const T = (s, x = '') => (LANG === 'zh' ? s : TEXT[s][LANG === 'ja' ? 1 : 0]).replace('{x}', x);
@@ -86,7 +87,7 @@
   async function convert(msg) {                                    // msg: 含 3 字节头的回复
     const res = dec(sub(dec(msg.slice(3)), 2)), head = dec(sub(res, 3));
     let detail = sub(res, 4);
-    if (!detail || !detail.length) { const url = S(res, 5)[0]; if (!url) throw Error(T('回复里没有牌谱数据')); detail = new Uint8Array(await (await fetch(url)).arrayBuffer()); }
+    if (!detail || !detail.length) { const url = S(res, 5)[0]; if (!url) throw Error(T('回复里没有牌谱数据')); const r = await fetch(url); if (!r.ok) throw Error(T('牌谱数据下载失败（HTTP {x}）', r.status)); detail = new Uint8Array(await r.arrayBuffer()); }
     const names = ['', '', '', '']; let players = 0;
     for (const x of head) if (x[0] === 11 && x[1] === 2) { const a = dec(x[2]); names[I(a, 2)] = S(a, 3)[0] || ''; players++; }
     if (players === 3) throw Error(T('三人麻将暂不支持'));
