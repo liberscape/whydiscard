@@ -12,7 +12,7 @@ const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.r
 const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true, east: true,
+  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true, east: true, top: true,
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };
@@ -240,7 +240,7 @@ function pollFactors() {
       if (!x) continue;
       const was = h.factors ? (h.factors.pending ? 'p' : 'r') : '', now = x.state === 'none' ? '' : x.state === 'pending' ? 'p' : 'r';
       if (was !== now || (now === 'r' && h.factors.total !== x.total)) {
-        h.factors = now ? { why: h.factors?.why, total: x.total, ...(now === 'p' ? { pending: true } : {}) } : null;
+        h.factors = now ? { why: h.factors?.why, attack_defense: h.factors?.attack_defense, total: x.total, ...(now === 'p' ? { pending: true } : {}) } : null;
         marks = true;
       }
       const d = S.details[keyOf(h)];
@@ -317,7 +317,7 @@ const jump = h => h && go(h.round, h.step, decsAt(h.round, h.step).indexOf(h));
 const KINDS = {
   diff: { test: h => !h.same, name: () => T('和 AI 不一致') },
   bad: { test: isMistake, name: () => T('明显失误') },
-  hard: { test: h => !!h.factors, name: () => T('攻防难局') },
+  hard: { test: h => !!h.factors?.attack_defense, name: () => T('攻防难局') },
   dealin: { test: h => h.dealin, name: () => T('放铳') },
   split: { test: h => !!h.split, name: () => T('AI 之间意见不一'), multi: true },
 };
@@ -475,7 +475,7 @@ function renderBoard() {
 }
 
 /** 自己的手牌。各 AI 的首选用各自的颜色框住，你打的用粗黑框；牌上方的柱子越高，那个 AI 越倾向打这张。
- *  立直、鸣牌这类不是切牌的选择没有牌可框，画成手牌右边的文字块 */
+ *  立直和鸣牌不对应手里的某一张，在手牌旁边用文字块表示 */
 function renderMine(me, d, next, { won, tail = '' }) {
   const names = AIS().map(a => a.short), n = names.length, boxes = names.map((_, k) => set['box' + k]), bars = names.map((_, k) => set['bar' + k]);
   const bests = !d ? [] : multi() ? d.ais.map(x => x.best) : [d.best];
@@ -503,16 +503,16 @@ function renderMine(me, d, next, { won, tail = '' }) {
 
 // ---------- 各部分的大小 ----------
 // 牌桌、手牌、按钮、时间轴、右边的每张卡片都可以拖边缘或角来调大小：右侧一整条竖缝调左右，部分之间的横缝调上下。
-// 没有画出把手，鼠标移到边上指针会变；双击边缘恢复自动。窗口窄于 900 时排成一列，跟着页面滚动，不支持拖。
+// 没有画出把手，鼠标移到边上指针会变；在边上双击就回到自动大小。宽度不到 900 时改成一列：牌桌按高度缩小，不用滚动就能看到手牌和按钮，也不能拖。
 const PAD = 20, GUT = 18, GAP = 8, STATUS = 28;
 function layout() {
   const root = main.querySelector('.replay');
   if (!root || main.hidden) return;
-  const flow = innerWidth < 900, W = root.clientWidth - 2 * PAD, H = flow ? 700 : root.clientHeight - 2 * 12;
+  const flow = innerWidth < 900, W = root.clientWidth - 2 * PAD, H = flow ? clamp(innerHeight - 76, 440, 700) : root.clientHeight - 2 * 12;
   root.classList.toggle('flow', flow);
   const low = clamp(H * .05, 33, 46);                                                  // 按钮那一条自动时的高度
   const handOf = c => clamp(!flow && lay.hand ? lay.hand * H : clamp(H * .19, 124, 210), 80, Math.max(90, H - STATUS - c - 3 * GAP - 160));
-  const tableOf = c => flow ? Math.min(W, 640) * 498 / 528 : H - STATUS - handOf(c) - c - 3 * GAP;
+  const tableOf = c => flow ? Math.min(Math.min(W, 640) * 498 / 528, Math.max(240, innerHeight - 72 - STATUS - handOf(c) - c - 3 * GAP)) : H - STATUS - handOf(c) - c - 3 * GAP;
   const left = flow ? W : clamp(lay.col ? lay.col * W : Math.max(tableOf(low) * 528 / 498, W - GUT - 760), 320, W - GUT - 320);
   const bar = $('controls').firstElementChild, fit = bar && fitButtons(bar, left, H);
   if (lay.ctrl && fit) { lay.btn = fit.at(lay.ctrl * H) / fit.auto; delete lay.ctrl; saveLayout(); }      // 以前的版本存的是高度
@@ -686,7 +686,7 @@ function renderTimeline() {
   if (set.hardMark) types.hard = ['hard', T('攻防难局'), KINDS.hard.test];
   if (set.splitMark && multi()) types.split = ['split', T('AI 之间意见不一'), KINDS.split.test];
   if (!types[S.only]) S.only = null;
-  const cls = h => [!h.same && 'diff', isMistake(h) && 'bad', types.hard && h.factors && 'hard', types.split && h.split && 'split', S.only && !types[S.only][2](h) && 'dim'].filter(Boolean).join(' ');
+  const cls = h => [!h.same && 'diff', isMistake(h) && 'bad', types.hard && types.hard[2](h) && 'hard', types.split && h.split && 'split', S.only && !types[S.only][2](h) && 'dim'].filter(Boolean).join(' ');
   el.innerHTML = `<div class="tl-head"><span>${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}</span>
       <span class="tl-legend">${Object.entries(types).map(([k, [c, name, test]]) => `<button data-only="${k}" aria-pressed="${S.only === k}" title="${esc(T('点一下只突出这一类，再点一次取消'))}"><i class="tick ${c}"></i>${name} <span class="num">${S.decs.filter(test).length}</span></button>`).join('')}</span></div>
     <div class="tl-rows">${o.rounds.map((r, i) => {
@@ -714,6 +714,13 @@ function keyHint() {
   const all = [pair('step', x => T('{k} 一步一步走', x)), pair('turn', x => T('{k} 跳到上一次或下一次轮到你', x)), pair('diff', x => T('{k} 跳到和 AI 不一致的地方', x)), pair('round', x => T('{k} 换局', x))].filter(Boolean);
   return all.length ? all.join(T('，')) + T('。') : '';
 }
+/** 最值得回想的几手：AI 的首选和你选的，倾向差得最多的 */
+const worth = () => S.decs.filter(h => !h.same).sort((x, y) => (y.p_best - y.p_actual) - (x.p_best - x.p_actual) || y.gap - x.gap).slice(0, 3);
+function topCard() {
+  const list = set.top ? worth() : [];
+  return list.length ? `<div class="card"><h3>${T('先看这几手')}</h3><p class="note">${T('AI 的首选和你选的，倾向差得最多的。')}</p>
+      <ul class="worth">${list.map((h, i) => `<li><button data-worth="${i}"><b>${esc(T(h.name))} · ${T('第 {n} 巡', { n: h.turn })}</b><span class="choice">${isTile(h.actual) ? T('你打') : T('你选')} ${act(h.actual)}</span><span class="choice">${isTile(h.best) ? T('AI 打') : T('AI 选')} ${act(h.best)}</span><small class="num">${T('{a} 对 {b}', { a: esc(pct(h.p_actual)), b: esc(pct(h.p_best)) })}</small></button></li>`).join('')}</ul></div>` : '';
+}
 function renderIdle(rd, step) {
   const end = step >= rd.steps.length, o = S.analysis;
   const jumpBtn = k => { const n = S.decs.filter(KINDS[k].test).length; return `<button class="ghost" data-kind="${k}" ${n ? '' : 'disabled'}>${KINDS[k].name()} <span class="num">${n}</span></button>`; };
@@ -721,12 +728,13 @@ function renderIdle(rd, step) {
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table>
       <p class="note">${T('役种和番数还看不到：现在的牌谱文件里没有记录。')}</p></div>` : '';
   const east = o.east && set.east ? `<p class="hint">${T('这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。')}</p>` : '';
-  $('detail').innerHTML = `${east}${result}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
+  $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
       <p class="note">${keyHint()} <button class="link quiet" id="to-keys">${T('改快捷键')}</button>${set.resize && innerWidth >= 900 ? ' ' + T('把鼠标移到各部分的边缘或角上可以拖动调整大小，双击边缘恢复。') : ''}</p></div>
     ${foot()}`;
   $('to-keys').onclick = () => showSettings('keys');
+  $('detail').querySelectorAll('[data-worth]').forEach(b => b.onclick = () => { stopPlay(); jump(worth()[+b.dataset.worth]); });
   $('detail').querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { stopPlay(); jump(findDec(KINDS[b.dataset.kind].test, 1, true)); });
   $('trace').onclick = showTrace;
 }
@@ -738,7 +746,7 @@ function renderDetail() {
   const tabs = decs.length > 1 ? `<div class="tabs" role="tablist">${decs.map((x, i) => `<button role="tab" data-pick="${i}" aria-selected="${i === S.pick}">${x.after_reach ? T('立直时切哪张') : T('要不要立直')}${x.same ? '' : ' ·'}</button>`).join('')}</div>` : '';
   const picks = multi() ? `<div class="picks">${d.ais.map((x, n) => `<span class="choice" title="${esc(x.name)}">${dot(n)}<small>${esc(AIS()[n].short)}</small>${x.best ? show(x.best) : '—'}</span>`).join('')}</div>` : '';
   $('detail').innerHTML = `${tabs}<header><h2><span class="choice">${you(d.actual)} ${show(d.actual)}</span>${multi() ? '' : `<span class="choice">${d.actual === d.best ? T('AI 也一样') : `${ai(d.best)} ${show(d.best)}`}</span>`}
-      ${isMistake(h) ? `<span class="tag bad">${T('明显失误')}</span>` : ''}${d.factors ? `<span class="tag">${T('攻防难局')}</span>` : ''}${h.dealin ? `<span class="tag bad">${T('放铳')}</span>` : ''}${h.split ? `<span class="tag">${T('AI 之间意见不一')}</span>` : ''}</h2>${picks}</header>
+      ${isMistake(h) ? `<span class="tag bad">${T('明显失误')}</span>` : ''}${KINDS.hard.test(d) ? `<span class="tag">${T('攻防难局')}</span>` : ''}${h.dealin ? `<span class="tag bad">${T('放铳')}</span>` : ''}${h.split ? `<span class="tag">${T('AI 之间意见不一')}</span>` : ''}</h2>${picks}</header>
     ${d.factors ? factorCard(d) + askCard(d) + candidateCard(d) : candidateCard(d) + factorCard(d) + askCard(d)}${set.manual ? '<div class="card" id="manual" data-card="manual"></div>' : ''}
     ${foot()}`;
   $('detail').querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { S.pick = +b.dataset.pick; render(); });
@@ -1164,7 +1172,8 @@ const TABS = {
   board: [() => T('牌桌与手牌'), boardPane],
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
-      <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('不是攻防难局的手，右边也多一张卡片，选好两边再拆解。关掉后只有攻防难局能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
+      <h3>${T('打开牌谱时')}</h3>${check('top', T('列出先看哪几手'), T('停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去'))}
+      <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
       <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('AI 把对局当成半庄，分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
   }],
@@ -1197,7 +1206,7 @@ const TABS = {
     const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noreferrer">${text}</a>`;
     el.innerHTML = `<p>${T('为何切')} ${esc(x.version)}</p>
       <p>${T('免费、开源，许可证是 AGPL-3.0-or-later，永不收费。数值反映所用 AI 的偏好，不是标准答案；只用于赛后复盘。')}</p>
-      <p class="edit-row about-links">${x.repo ? link(x.repo, T('源码')) : ''}${link('/LICENSE.txt', T('许可证'))}${link('/THIRD_PARTY_NOTICES.txt', T('第三方声明'))}</p>
+      <p class="edit-row about-links">${x.repo ? link(x.repo, T('源码')) + link(x.repo + '/releases', T('发布页（新版本）')) : ''}${link('/LICENSE.txt', T('许可证'))}${link('/THIRD_PARTY_NOTICES.txt', T('第三方声明'))}</p>
       <p class="note">${T('程序在 {a}，你的数据（设置、牌谱记录、权重、组件）在 {b}。', { a: `<code>${esc(x.folder)}</code>`, b: `<code>${esc(x.data)}</code>` })}</p>`;
   }],
 };

@@ -134,6 +134,12 @@ html[data-edge=xy], html[data-edge=xy] * { cursor: move !important; }
 .jumps { display: flex; flex-wrap: wrap; gap: 6px; }
 .jumps .ghost { border: 1px solid var(--line); }
 .jumps .ghost:disabled { opacity: .45; cursor: default; }
+.worth { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+.worth button { width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 16px; padding: 7px 10px; border-radius: 10px; text-align: left; }
+.worth button:hover { background: var(--accent-soft); }
+.worth b { min-width: 9em; font-size: 13.5px; }
+.worth .choice { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.worth small { margin-left: auto; color: var(--ink-3); }
 .busy.small { padding: 60px 0; }
 .result-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .result-table td { padding: 6px 4px; border-top: 1px solid var(--line); }

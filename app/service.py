@@ -516,7 +516,8 @@ class Analysis:
                 'dealin': end.get('dealin') == 0 and end.get('dealinStep') == step + 1,     # 这一手打出的牌被荣和
                 'actual': self._act(d['actual']), 'best': self._act(d['best']), 'same': d['actual'] == d['best'],
                 'p_actual': d['p_actual'], 'p_best': d['p_best'], 'gap': d['gap'],
-                'mistake': self.is_mistake(d), 'factors': None if f is None else {'total': f['total'], 'why': f['why'], **{k: True for k in UNREADY if f.get(k)}},
+                'mistake': self.is_mistake(d), 'factors': None if f is None else {'total': f['total'], 'why': f['why'], **{k: True for k in UNREADY if f.get(k)},
+                                                                                    'attack_defense': abs(self._gap(key, self.V[key]['a'], self.V[key]['b'])) >= 3},
                 **({'bests': [None if x is None else self._act(x['best']) for x in d['by']],
                     'split': len({x['best'] for x in d['by'] if x}) > 1} if multi else {}),
             })
@@ -649,16 +650,21 @@ class Analysis:
             raise UserError(T('做不了：剥离要素后，这一手已经做不了要比较的动作'))
         return self._shape(key, [a], [b], '自选', F, tables)
 
+    def _gap(self, key, a, b):
+        """两边危险度差多少，正数是 a 更危险。没人立直、或在选吃碰时，没有“进攻/防守”可言，算 0"""
+        tiles, riichi = self._info(key)
+        red = {'5mr': '5m', '5pr': '5p', '5sr': '5s'}
+        if not riichi or any(x != 'reach' and red.get(x, x) not in tiles for x in (*a, *b)):
+            return 0
+        danger = lambda side: max(99 if x == 'reach' else tiles[red.get(x, x)].get('danger', 0) for x in side)
+        return danger(a) - danger(b)
+
     def _shape(self, key, a, b, why, names, tables):
         """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b"""
-        d, (tiles, riichi) = self.decisions[key], self._info(key)
-        red = {'5mr': '5m', '5pr': '5p', '5sr': '5s'}
-        danger = lambda side: max(99 if x == 'reach' else tiles.get(red.get(x, x), {}).get('danger', 0) for x in side)
-        known = riichi and all(x == 'reach' or red.get(x, x) in tiles for x in (*a, *b))      # 没人立直、或在选吃碰时，没有“进攻/防守”可言
-        gap = danger(a) - danger(b) if known else 0
+        d, gap = self.decisions[key], self._gap(key, a, b)
         views = [None if v is None else _softmax(v['q']) for v in d.get('by') or [d]]
         cold = [{'side': s, 'ais': [n for n, p in enumerate(views) if p and max(p.get(x, 0) for x in side) < COLD]} for s, side in (('a', a), ('b', b))]
-        out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”会误导，界面只写牌名
+        out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”“攻防难局”会误导，界面只写牌名
                'cold': [x for x in cold if x['ais']]}
         f = tables[0]
         if f in UNREADY:

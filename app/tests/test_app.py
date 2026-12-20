@@ -110,6 +110,12 @@ class 示例牌谱(unittest.TestCase):
             with self.assertRaises(UserError):
                 self.a.whatif(r, e, *bad, [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
 
+    def test_两边一样安全或一样危险的不叫攻防难局(self):
+        """列表里的标记要和右侧卡片一致：有要素表，但危险度差不多的，只比牌名"""
+        marks = {(h['round'], h['event']): h['factors']['attack_defense'] for h in self.a.overview()['hands'] if h['factors']}
+        self.assertEqual(marks, {k: self.a.detail(*k)['factors']['attack_defense'] for k in self.a.factors})
+        self.assertEqual({True, False}, set(marks.values()))                         # 示例牌谱里两种都有
+
     def test_认得出东风战(self):
         """脚本记了对局类型就用它；没记的从最后一局推断，拿不准的不说"""
         self.assertFalse(self.a.overview()['east'])                                  # 示例是半庄
