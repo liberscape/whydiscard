@@ -252,6 +252,19 @@ class 组件(临时目录):
             self.install(broken)
         self.assertEqual(components.riichilm()['variant'], 'cpu')
 
+    def test_安装版给PyTorch带上运行库(self):
+        exe = os.path.join(self.tmp.name, 'python.exe')
+        for n in components.VC_RUNTIME:
+            with open(os.path.join(self.tmp.name, n), 'w') as h:
+                h.write(n)
+
+        def run(cmd, *a, **k):
+            if components.TORCH in cmd:
+                os.makedirs(components.root() / 'riichilm-new' / 'venv' / 'Lib' / 'site-packages' / 'torch' / 'lib')
+        with mock.patch.object(service, 'PACKAGED', True), mock.patch.object(components.sys, 'executable', exe):
+            self.install(run)
+        self.assertEqual({f.name for f in (self.c / 'venv' / 'Lib' / 'site-packages' / 'torch' / 'lib').iterdir()}, set(components.VC_RUNTIME))
+
     def test_装好才换上去(self):
         self.install(lambda cmd, *a, **k: None)
         self.assertEqual(components.riichilm()['variant'], 'cu130')

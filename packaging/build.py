@@ -40,6 +40,7 @@ FILES = {
 }
 # 微软 VC 运行库：推理库要 msvcp140.dll，干净的 Windows 上不一定有。微软允许随程序一起分发（生成工具里的 Redist 文件夹）
 VC_RUNTIME = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+FOR_TORCH = ('msvcp140_atomic_wait.dll', 'vcruntime140_threads.dll')      # 本软件不用，给按需安装的 PyTorch（app/components.py 的 _vc_runtime）
 NEED_BUNDLED = ('msvcp', 'vcruntime', 'concrt', 'vcomp', 'python3')      # 这些不算 Windows 自带，依赖到了就必须在程序文件夹里
 
 
@@ -111,7 +112,7 @@ def python():
     if not vc:
         raise SystemExit('找不到微软 VC 运行库（Visual Studio 生成工具的 Redist 文件夹）')
     vc = max(vc, key=lambda d: file_version(d / 'msvcp140.dll'))
-    for n in runtime(vc, APP / 'python'):
+    for n in (*runtime(vc, APP / 'python'), *FOR_TORCH):
         copy(vc / n, APP / 'python' / n)
 
 

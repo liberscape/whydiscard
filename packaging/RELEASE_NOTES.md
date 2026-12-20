@@ -19,6 +19,7 @@ SHA-256: `{sha256}`
 
 **修复：打不开、卡住、丢东西**
 - 在刚装好的 Windows 上，安装额外组件、连接 OpenAI 等部分 LLM 服务商时会报连不上。原因是系统缺少根证书，不是你的网络有问题。现在软件自带一份。
+- 没装过微软 VC 运行库的电脑上，安装 PyTorch 运行环境总是失败，RiichiLM 和 Miai 的显卡版都用不了。
 - 默认端口被 Windows 保留时，0.1.0 会打不开（开着 Hyper-V、WSL 的电脑常遇到）。现在会自动换一个端口。
 - 换了端口后，界面设置会像全丢了一样。现在设置存在数据文件夹里，以前的自动搬过来。
 - 后台计算要素表时出错，界面会一直等下去。现在会说明原因，接着算别的手，也可以点“再算一次”。
@@ -80,6 +81,7 @@ This version mainly fixes problems. **To upgrade from 0.1.0**, close the app and
 
 **Fixed: not starting, hanging, losing things**
 - On a newly installed Windows, installing extra components or connecting to some LLM providers such as OpenAI failed with a connection error. The cause was missing root certificates in Windows, not your network. The app now includes its own set.
+- Installing the PyTorch runtime always failed on PCs without the Microsoft Visual C++ runtime, so RiichiLM and the GPU version of Miai could not be used.
 - Version 0.1.0 could not start if Windows had reserved its default port, which is common on PCs with Hyper-V or WSL. The app now switches to another port.
 - After a port change, all display settings seemed to be lost. They are now kept in the data folder, and your old settings are moved there.
 - If an error occurred while a factor table was being calculated, the app kept waiting forever. It now shows the reason, carries on with the other decisions and lets you click "Try again".
@@ -141,6 +143,7 @@ Other known limits are listed in the [README](https://github.com/liberscape/whyd
 
 **修正：開かない、止まる、消える**
 - インストールしたばかりの Windows では、追加コンポーネントのインストールや OpenAI など一部の LLM 提供元への接続が「接続できない」エラーになりました。原因はネットワークではなく、Windows にルート証明書が不足していたことです。ソフトに証明書を同梱しました。
+- Microsoft Visual C++ ランタイムのない PC では、PyTorch 実行環境のインストールが必ず失敗し、RiichiLM と Miai の GPU 版が使えませんでした。
 - 既定のポートが Windows に予約されていると、0.1.0 は開けませんでした（Hyper-V や WSL を使っている PC でよく起こります）。自動で別のポートに切り替えるようにしました。
 - ポートが変わると、画面の設定がすべて消えたように見えました。設定をデータフォルダーに保存するようにし、以前の設定も自動で移します。
 - 要素表の計算中にエラーが起きると、画面が待機したままになりました。理由を表示してほかの局面の計算を続け、「もう一度計算する」も選べるようにしました。

@@ -19,8 +19,9 @@ import threading
 import time
 import urllib.request
 import zipfile
+from pathlib import Path
 
-from . import local, models, net
+from . import local, models, net, service
 from .i18n import T, join
 
 UV = {'version': '0.14.0', 'url': 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip',
@@ -226,6 +227,17 @@ def _riichilm_src(dest):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+VC_RUNTIME = ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140_threads.dll')
+
+
+def _vc_runtime(venv):
+    """PyTorch 要微软 VC 运行库，自己却不带：电脑上没装过就加载不了，装的是旧版也可能出错。
+    把安装包附带的放到它旁边，它会先用这里的。从源码运行时不管，用电脑上的。"""
+    if service.PACKAGED:
+        for n in VC_RUNTIME:
+            shutil.copyfile(Path(sys.executable).with_name(n), venv / 'Lib' / 'site-packages' / 'torch' / 'lib' / n)
+
+
 def _install_riichilm(variant):
     v = VARIANTS[variant]
     need = v['disk'] * 1.3 * 2**30
@@ -242,6 +254,7 @@ def _install_riichilm(variant):
     py = str(c / 'venv' / 'Scripts' / 'python.exe')
     _run([uv, 'pip', 'install', '--python', py, TORCH, '--index-url', v['index']],
          T('正在安装 PyTorch（{what}，约 {n} GB，时间较长）', what=T('显卡版') if variant != 'cpu' else T('CPU 版'), n=v['download']))
+    _vc_runtime(c / 'venv')
     _run([uv, 'pip', 'install', '--python', py, *PACKAGES], T('正在安装 transformers'))
     _riichilm_src(c)
     with open(c / 'component.json', 'w', encoding='utf-8') as h:
