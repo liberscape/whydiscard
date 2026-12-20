@@ -44,6 +44,8 @@ These numbers are not made up by a language model. They are computed again after
 - Step from the first deal of East 1 to the end of the game. Hands, discards, calls, dora and scores are all on the table. You can play it automatically or jump by turn or by round.
 - Your discard has a black frame, and the AI's first choice has a colored one. The taller the bar above a tile, the more the AI wants to discard it.
 - The timeline lists every choice you made. Colors separate choices that match the AI, choices that differ and clear mistakes, a background band marks push/fold spots, and each round ends with its result. Click a mark to jump there.
+- When a game opens, the three decisions that differ most from the AI are listed first, so you do not have to search for them.
+- At the end of each round you see the winning hand's yaku, han, fu and points.
 - Games you have analyzed are listed on the home page, so you can reopen them without analyzing again.
 
 ### Breaks down any two choices
@@ -60,8 +62,8 @@ In this picture the numbers of the two tests were really computed by the app. Th
 
 To keep the LLM from making things up:
 - It has to write down its predictions before it can see any recomputed result.
-- Every number in its explanation must match the computed results, and an effect under 0.5 may not be given as a reason. Text that fails is sent back. If it keeps failing, the program writes the explanation itself from the numbers.
-- Whether the verdict can be "holds", "partly holds" or "does not hold" is decided by the recomputed results, not chosen freely by the LLM.
+- Every number in its explanation must match the computed results (repeating your own words is fine), and an effect under 0.5 may not be given as a reason. Text that fails is sent back. If it keeps failing, the program writes the explanation itself from the numbers.
+- Whether the verdict can be "holds", "partly holds" or "does not hold" is decided by the recomputed results, not chosen freely by the LLM. If even one test contradicts your reason, the verdict cannot be "holds".
 
 This feature needs your own LLM connection: any service compatible with the OpenAI format, or one on your own computer. Everything else works without it.
 
@@ -100,10 +102,10 @@ flowchart TD
 ```
 
 1. **Rating.** The AI gives every available choice a score. The gap between two choices is the "total".
-2. **Finding push/fold spots.** When someone else has declared riichi and you have not, a decision counts as a push/fold spot if you and the AI chose differently, or if the attacking tile and the safe tile are not the same.
+2. **Finding push/fold spots.** When someone else has declared riichi and you have not, a decision is broken down automatically if you and the AI chose differently, or if the attacking tile and the safe tile are not the same. It is marked as a push/fold spot when one side is clearly more dangerous than the other.
 3. **Removing factors.** For example, it removes one player's riichi, levels the four scores or replaces the dora. Every changed record has to pass a rules check first. Illegal ones are not used.
 4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over all combinations (its Shapley value). The factors plus "position itself" add up exactly to the total.
-5. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect".
+5. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
 
 The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand.
 
@@ -130,8 +132,9 @@ Experiments came before the app. The full results, including what failed, are in
 - **The numbers are the preferences of the AI in use, not points and not the correct answer.** Another AI may weigh things differently.
 - Turn number, hand and drawn-tile discards, flush signs and the threat of open hands cannot be separated yet. They are all part of "position itself".
 - Most of the hard spots in the experiments came from AI self-play, and only one set of weights was tested, Mortal 298k.
+- **In east-only games, the numbers get less reliable toward the end.** Every AI except Miai assumes an east-south game with the South round still to come, so it underrates scores and placement. In a test with east-south logs, making Mortal 298k treat South 4 as East 4 changed its first choice in 16.8% of 143 positions. The app tells you when a game is east-only.
 - Only four-player Mahjong Soul games are supported, saved with the companion script. Three-player games, Tenhou and other platforms are not supported.
-- The replay does not show yaku, han or fu.
+- Yaku, han and fu are worked out from the hand and shown only when they match the points in the log. The exact number of ura dora needs a log saved with script 0.4.0 or later. For older logs it is inferred from the points, and from mangan up it may only be a range.
 - The LLM's numbers are checked, but its wording can still mislead. Trust the factor chart and the test results first.
 - Not tested yet: computers running Windows 10, old CPUs without AVX2, and 125% or 150% display scaling. The installed version has only been tested with a simulated LLM service; real services have only been tried when running from source. The Mahjong Soul script has only been tried on the Chinese server, not on the international or Japanese ones.
 - The English and Japanese texts have not been checked by native speakers.
@@ -174,12 +177,12 @@ Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to
 
 ## Privacy and network use
 
-- All analysis runs on your computer. There is no account, no usage tracking and no automatic update check.
+- All analysis runs on your computer. There is no account, no usage tracking and no automatic update check. To look for a new version, use the releases link under Settings → About.
 - The app goes online in only two cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources.
 - The window uses Microsoft Edge WebView2, which is part of Windows. Microsoft decides what WebView2 itself sends. Your script manager checks this project's GitHub repository for script updates, which you can turn off in Tampermonkey.
 - Only the position, the computed numbers and what you write are sent to the LLM, never player names.
 - Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the four players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.
-- **Your LLM key is stored unencrypted in `llm.json` in that folder.** Do not share that file.
+- Your LLM key is stored encrypted in `llm.json` in that folder. Only your Windows account on this computer can decrypt it, so you need to enter it again on a new computer. This protects the file if someone else gets it, but not against malware running on your computer.
 
 ## Supported mahjong AIs
 
@@ -215,6 +218,7 @@ git -C vendor/Mortal checkout 0cff2b52982be5b1163aa9a62fb01f03ce91e0d2
 git clone https://github.com/GrandDuke1106/Janri.git vendor/Janri
 git -C vendor/Janri checkout 30bb9d7782bf63a47a954131b2ae59ab70883a4c
 git clone https://github.com/nanomena/mikiri.git vendor/mikiri
+git -C vendor/mikiri checkout b60a57b7db9b3b7c559ee2616c01f5b613d0826f
 cargo build -p libriichi --lib --release --manifest-path vendor/Mortal/Cargo.toml
 cargo build --release --manifest-path prototype/janri/Cargo.toml
 copy vendor\Mortal\target\release\riichi.dll vendor\libriichi.pyd

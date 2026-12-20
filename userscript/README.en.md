@@ -17,6 +17,7 @@ If nothing happens:
 The script manager checks this project's GitHub repository for new versions automatically. To stop that, turn off the update check in this script's Settings tab in Tampermonkey.
 
 It only reads replays you open yourself, sends no extra requests and records no login details. Four-player games only. Tested on the Chinese server, `game.maj-soul.com`. The global and Japanese servers use the same client and the script will run there, but this has not been tried. Messages follow your browser language (Chinese, English or Japanese).
+Since 0.4.0 it also records the game type (east-only or east-south) and the ura dora indicators, which WhyDiscard uses to warn about east-only games and to count han exactly. These two have only been tested with simulated data so far. If they cannot be read they are left out, and saving still works.
 The file contains all four players' names, so check it before sharing. Mahjong Soul may not approve of third-party reading, and using this may put your account at risk.
 
 `node userscript/test.js` is a simulated test.
