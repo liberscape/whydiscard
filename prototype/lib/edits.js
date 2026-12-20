@@ -1,24 +1,123 @@
-"use strict";
+'use strict';
 // 改牌谱。两层：内部事件层（牌、立直）和 mjai 层（点数、亲家、场次）。所有结果必须过 validate。
-const C=require('./core'),{M,E,SU}=C,{toMjai}=require('./mjai'),{nm}=require('./render');
-const REL=['自家','下家','对面','上家'];const IN=x=>{const z={E:'z1',S:'z2',W:'z3',N:'z4',P:'z5',F:'z6',C:'z7'};return z[x]||(x.length==3?x[1]+'0':x[1]+x[0])}; // mjai 牌名 -> 内部
-const rng=sd=>{let s=sd>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}};
+const C = require('./core'),
+  { M } = C,
+  { toMjai } = require('./mjai'),
+  { nm } = require('./render');
+const REL = ['自家', '下家', '对面', '上家'];
+const IN = x => {
+  const z = { E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' };
+  return z[x] || (x.length == 3 ? x[1] + '0' : x[1] + x[0]);
+}; // mjai 牌名 -> 内部
+const rng = sd => {
+  let s = sd >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
 // 朴素危险度（对所有立直家取最大）：0 现物，1-3 较安全（字牌/筋），4-9 无筋，越大越危险
-function danger(v,l){const s=C.seatPlayer(C.Seat,v,l),cnt=C.seenCount(v,l);return x=>{let m=0;for(let k=0;k<4;k++){if(k==l||!s.lz[k])continue;const g=s.gen[k];let d;if(g.has(x))d=0;else if(x>=27)d=cnt[x]>=3?1:cnt[x]==2?2:4;else{const n=x%9+1,lo=n>=4?g.has(x-3):null,hi=n<=6?g.has(x+3):null;if(n<=3)d=hi?(n==1?1:n==2?2:3):(n==1?5:n==2?6:7);else if(n>=7)d=lo?(n==9?1:n==8?2:3):(n==9?5:n==8?6:7);else d=lo&&hi?2:lo||hi?7:9}m=Math.max(m,d)}return m}}
-const sk=(j,g)=>({id:j.id,ev:j.ev.map(e=>e.type=='start_kyoku'?g({...e}):e)});
-function shiftSeats(j,k){const f=a=>(a+k)%4;return{id:f(j.id),ev:j.ev.map(e=>{e={...e};if('actor'in e)e.actor=f(e.actor);if('target'in e)e.target=f(e.target);if(e.type=='start_kyoku'){const s=[],t=[];for(let i=0;i<4;i++){s[f(i)]=e.scores[i];t[f(i)]=e.tehais[i]}e.scores=s;e.tehais=t}return e})}}
-const shiftRound=(j,k)=>sk(shiftSeats(j,k),e=>{e.oya=(e.oya+k)%4;e.kyoku=e.oya+1;return e}); // 亲家关系不变，只挪局数
-const flat=j=>sk(j,e=>{const a=(100000-1000*e.kyotaku)/4;e.scores=[a,a,a,a];return e});
+function danger(v, l) {
+  const s = C.seatPlayer(C.Seat, v, l),
+    cnt = C.seenCount(v, l);
+  return x => {
+    let m = 0;
+    for (let k = 0; k < 4; k++) {
+      if (k == l || !s.lz[k]) continue;
+      const g = s.gen[k];
+      let d;
+      if (g.has(x)) d = 0;
+      else if (x >= 27) d = cnt[x] >= 3 ? 1 : cnt[x] == 2 ? 2 : 4;
+      else {
+        const n = (x % 9) + 1,
+          lo = n >= 4 ? g.has(x - 3) : null,
+          hi = n <= 6 ? g.has(x + 3) : null;
+        if (n <= 3) d = hi ? (n == 1 ? 1 : n == 2 ? 2 : 3) : n == 1 ? 5 : n == 2 ? 6 : 7;
+        else if (n >= 7) d = lo ? (n == 9 ? 1 : n == 8 ? 2 : 3) : n == 9 ? 5 : n == 8 ? 6 : 7;
+        else d = lo && hi ? 2 : lo || hi ? 7 : 9;
+      }
+      m = Math.max(m, d);
+    }
+    return m;
+  };
+}
+const sk = (j, g) => ({ id: j.id, ev: j.ev.map(e => (e.type == 'start_kyoku' ? g({ ...e }) : e)) });
+function shiftSeats(j, k) {
+  const f = a => (a + k) % 4;
+  return {
+    id: f(j.id),
+    ev: j.ev.map(e => {
+      e = { ...e };
+      if ('actor' in e) e.actor = f(e.actor);
+      if ('target' in e) e.target = f(e.target);
+      if (e.type == 'start_kyoku') {
+        const s = [],
+          t = [];
+        for (let i = 0; i < 4; i++) {
+          s[f(i)] = e.scores[i];
+          t[f(i)] = e.tehais[i];
+        }
+        e.scores = s;
+        e.tehais = t;
+      }
+      return e;
+    }),
+  };
+}
+const shiftRound = (j, k) =>
+  sk(shiftSeats(j, k), e => {
+    e.oya = (e.oya + k) % 4;
+    e.kyoku = e.oya + 1;
+    return e;
+  }); // 亲家关系不变，只挪局数
+const flat = j =>
+  sk(j, e => {
+    const a = (100000 - 1000 * e.kyotaku) / 4;
+    e.scores = [a, a, a, a];
+    return e;
+  });
 // ---- 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 ----
-function factors(v,l){const q=v[0].qipai,rs=C.riichiSeats(v,l).map(x=>x[0]);const p=C.seatPlayer(M.Player,v,l),B=p.shoupai._bingpai;
-  const F=rs.map(s=>REL[(s-l+4)%4]+'立直');if(q.defen.some(x=>Math.abs(x-25000)>=3000))F.push('点数状况');if(q.zhuangfeng>=1&&q.jushu>=1)F.push('接近终局');
+function factors(v, l) {
+  const q = v[0].qipai,
+    rs = C.riichiSeats(v, l).map(x => x[0]);
+  const p = C.seatPlayer(M.Player, v, l),
+    B = p.shoupai._bingpai;
+  const F = rs.map(s => REL[(s - l + 4) % 4] + '立直');
+  if (q.defen.some(x => Math.abs(x - 25000) >= 3000)) F.push('点数状况');
+  if (q.zhuangfeng >= 1 && q.jushu >= 1) F.push('接近终局');
   // 换亲家时，新亲家不能是自己或立直家，且自己的新自风不能是手里的对子/刻子（否则凭空多/少役牌）
-  const okWind=k=>!(B.z[(l+k)%4+1]>=2)&&!(B.z[l+1]>=2);const ks=[1,2,3].filter(k=>(4-k)%4!=l&&okWind(k));const k1=ks.find(k=>!rs.includes((4-k)%4))??ks[0];
-  if(k1){if(l==0)F.push('自己是亲家');else if(rs.includes(0))F.push('立直家是亲家')}
-  const ds=p.shan.baopai.map(b=>C.idx(M.Shan.zhenbaopai(b)));const own=t=>B['mpsz'[(t/9)|0]][t%9+1]||p.shoupai._fulou.some(m=>C.idx(m)==t);if(ds.some(own)||B.m[0]||B.p[0]||B.s[0]||p.shoupai._fulou.some(m=>/0/.test(m)))F.push('手里的宝牌');
-  const strip=S=>{let m=v;if(S.includes('手里的宝牌')){m=E.no_dora(m,l,rng(5));if(!m)return null}m=C.clone(m);for(const s of rs)if(S.includes(REL[(s-l+4)%4]+'立直'))for(const e of m)if(e.dapai&&e.dapai.l==s)e.dapai.p=e.dapai.p.replace('*','');if(C.ok(m,l))return null;
-    let j=toMjai(m,l);if(S.includes('点数状况'))j=flat(j);if(S.includes('自己是亲家')||S.includes('立直家是亲家'))j=shiftSeats(j,k1);if(S.includes('接近终局'))j=shiftRound(j,(4-q.jushu)%4);return j};
-  return{F,strip}}
+  const okWind = k => !(B.z[((l + k) % 4) + 1] >= 2) && !(B.z[l + 1] >= 2);
+  const ks = [1, 2, 3].filter(k => (4 - k) % 4 != l && okWind(k));
+  const k1 = ks.find(k => !rs.includes((4 - k) % 4)) ?? ks[0];
+  if (k1) {
+    if (l == 0) F.push('自己是亲家');
+    else if (rs.includes(0)) F.push('立直家是亲家');
+  }
+  const ds = p.shan.baopai.map(b => C.idx(M.Shan.zhenbaopai(b)));
+  const own = t => B['mpsz'[(t / 9) | 0]][(t % 9) + 1] || p.shoupai._fulou.some(m => C.idx(m) == t);
+  if (ds.some(own) || B.m[0] || B.p[0] || B.s[0] || p.shoupai._fulou.some(m => /0/.test(m))) F.push('手里的宝牌');
+  const strip = S => {
+    let m = v;
+    if (S.includes('手里的宝牌')) {
+      m = C.noDora(m, l, rng(5));
+      if (!m) return null;
+    }
+    m = C.clone(m);
+    for (const s of rs)
+      if (S.includes(REL[(s - l + 4) % 4] + '立直'))
+        for (const e of m) if (e.dapai && e.dapai.l == s) e.dapai.p = e.dapai.p.replace('*', '');
+    if (C.ok(m, l)) return null;
+    let j = toMjai(m, l);
+    if (S.includes('点数状况')) j = flat(j);
+    if (S.includes('自己是亲家') || S.includes('立直家是亲家')) j = shiftSeats(j, k1);
+    if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4);
+    return j;
+  };
+  return { F, strip };
+}
 // ---- 自由改动：给 LLM 用的接口。edits 为数组，牌用 mjai 写法（3m 5pr E S W N P F C）----
 //  {op:'river', who:'对面', index:3, to:'3p'}   把某家牌河第 index 张(0起,含被鸣走的)换成 to
 //  {op:'hand', from:'8s', to:'6s'}             换掉自己手里的一张（优先改最近摸到的）
@@ -27,25 +126,98 @@ function factors(v,l){const q=v[0].qipai,rs=C.riichiSeats(v,l).map(x=>x[0]);cons
 //  {op:'unriichi', who:'上家'} / {op:'flat_scores'} / {op:'round_start'}(挪到本场风第1局)
 //  {op:'strip', names:['点数状况','接近终局']}  剥离标准要素，名字须是 factors() 列出的；不能和别的改动混用
 // 参数写错必须报错：否则会悄悄改到别家或改出别的牌，结论就错了
-const tileOk=x=>/^([1-9][mps]|5[mps]r|[ESWNPFC])$/.test(x);
-function check(e,v,l){
-  const need={river:['to'],hand:['from','to'],dora:['indicator']}[e.op]||[];for(const k of need)if(!tileOk(e[k]))throw Error(`${k} 不是有效的牌：${e[k]}（写法如 3m、5pr、E）`);
-  if(e.op=='river'||e.op=='unriichi'){if(!REL.includes(e.who))throw Error(`who 只能是 ${REL.join('、')}，收到 ${e.who}`)}
-  if(e.op=='river'&&!(Number.isInteger(e.index)&&e.index>=0))throw Error('index 要从 0 开始的整数');
-  if(e.op=='unriichi'&&!C.riichiSeats(v,l).some(([s])=>s==(l+REL.indexOf(e.who))%4))throw Error(e.who+'没有立直，不用去掉');
-  if(e.op=='scores'&&!(Array.isArray(e.values)&&e.values.length==4&&e.values.every(Number.isInteger)))throw Error('values 要有自家、下家、对面、上家四个整数');
-  if(e.op=='scores'){if(e.values.some(x=>x<0||x%100))throw Error('点数不能是负数，并且要是 100 的倍数');for(const[s]of C.riichiSeats(v,l))if(e.values[(s-l+4)%4]<1000)throw Error(REL[(s-l+4)%4]+'已经立直，开局点数不能少于 1000')}
+const tileOk = x => /^([1-9][mps]|5[mps]r|[ESWNPFC])$/.test(x);
+function check(e, v, l) {
+  const need = { river: ['to'], hand: ['from', 'to'], dora: ['indicator'] }[e.op] || [];
+  for (const k of need) if (!tileOk(e[k])) throw Error(`${k} 不是有效的牌：${e[k]}（写法如 3m、5pr、E）`);
+  if (e.op == 'river' || e.op == 'unriichi') {
+    if (!REL.includes(e.who)) throw Error(`who 只能是 ${REL.join('、')}，收到 ${e.who}`);
+  }
+  if (e.op == 'river' && !(Number.isInteger(e.index) && e.index >= 0)) throw Error('index 要从 0 开始的整数');
+  if (e.op == 'unriichi' && !C.riichiSeats(v, l).some(([s]) => s == (l + REL.indexOf(e.who)) % 4))
+    throw Error(e.who + '没有立直，不用去掉');
+  if (e.op == 'scores' && !(Array.isArray(e.values) && e.values.length == 4 && e.values.every(Number.isInteger)))
+    throw Error('values 要有自家、下家、对面、上家四个整数');
+  if (e.op == 'scores') {
+    if (e.values.some(x => x < 0 || x % 100)) throw Error('点数不能是负数，并且要是 100 的倍数');
+    for (const [s] of C.riichiSeats(v, l))
+      if (e.values[(s - l + 4) % 4] < 1000) throw Error(REL[(s - l + 4) % 4] + '已经立直，开局点数不能少于 1000');
+  }
 }
-function stripOnly(v,l,edits){if(edits.length>1)throw Error('strip 不能和别的改动混用；要去掉几项就都写进 names');
-  const names=edits[0].names,{F,strip}=factors(v,l);if(!Array.isArray(names)||!names.length)throw Error('strip 要写 names');for(const n of names)if(!F.includes(n))throw Error(`这一手不能剥离“${n}”，可以剥离的是：${F.join('、')||'没有'}`);
-  const j=strip(names);if(!j)throw Error('这几项在这一手里没法干净地去掉');return j}
-function apply(v,l,edits){if(!Array.isArray(edits)||!edits.length)throw Error('没有写要改什么');if(edits.some(e=>e.op=='strip'))return stripOnly(v,l,edits);const m=C.clone(v),late=[];for(const e of edits){check(e,v,l);
-   if(e.op=='river'){const k=(l+REL.indexOf(e.who))%4;let n=-1,hit=false;for(let i=0;i<m.length;i++){const d=m[i].dapai;if(d&&d.l==k&&++n==e.index){if(C.called(m,i))throw Error('这张牌被鸣走了，不能换');d.p=IN(e.to)+d.p.slice(2);hit=true;break}}if(!hit)throw Error('牌河没有这一张')}
-   else if(e.op=='hand'){const a=IN(e.from),b=IN(e.to);const z=m.filter(x=>x.zimo&&x.zimo.l==l&&x.zimo.p==a);if(z.length)z[z.length-1].zimo.p=b;else{const g={};for(const x of m[0].qipai.shoupai[l].match(/[mpsz]\d+/g))g[x[0]]=[...x.slice(1)];const i=(g[a[0]]||[]).indexOf(a[1]);if(i<0)throw Error('手里没有 '+e.from);g[a[0]].splice(i,1);(g[b[0]]=g[b[0]]||[]).push(b[1]);const val=x=>x=='0'?5:+x;m[0].qipai.shoupai[l]=[...'mpsz'].filter(s=>g[s]&&g[s].length).map(s=>s+g[s].sort((x,y)=>val(x)-val(y)||(y=='0')-(x=='0')).join('')).join('')}}
-   else if(e.op=='dora')m[0].qipai.baopai=IN(e.indicator);
-   else if(e.op=='unriichi'){const k=(l+REL.indexOf(e.who))%4;for(const x of m)if(x.dapai&&x.dapai.l==k)x.dapai.p=x.dapai.p.replace('*','')}
-   else if(['scores','flat_scores','round_start'].includes(e.op))late.push(e);else throw Error('不认识的改动 '+e.op)}
-  const w=C.ok(m,l);if(w)throw Error('改出来的牌谱不合法：'+w.replace(/[mps]\d|z[1-7]/g,nm));let j=toMjai(m,l);
-  for(const e of late){if(e.op=='flat_scores')j=flat(j);else if(e.op=='round_start')j=shiftRound(j,(4-v[0].qipai.jushu)%4);else{{const want=100000-1000*v[0].qipai.lizhibang;if(e.values.reduce((a,b)=>a+b)!=want)throw Error('四家点数合计应为 '+want)}j=sk(j,x=>{x.scores=[...x.scores];e.values.forEach((s,k)=>x.scores[(j.id+k)%4]=s);return x})}}
-  return j}
-module.exports={factors,apply,danger,REL};
+function stripOnly(v, l, edits) {
+  if (edits.length > 1) throw Error('strip 不能和别的改动混用；要去掉几项就都写进 names');
+  const names = edits[0].names,
+    { F, strip } = factors(v, l);
+  if (!Array.isArray(names) || !names.length) throw Error('strip 要写 names');
+  for (const n of names) if (!F.includes(n)) throw Error(`这一手不能剥离“${n}”，可以剥离的是：${F.join('、') || '没有'}`);
+  const j = strip(names);
+  if (!j) throw Error('这几项在这一手里没法干净地去掉');
+  return j;
+}
+function apply(v, l, edits) {
+  if (!Array.isArray(edits) || !edits.length) throw Error('没有写要改什么');
+  if (edits.some(e => e.op == 'strip')) return stripOnly(v, l, edits);
+  const m = C.clone(v),
+    late = [];
+  for (const e of edits) {
+    check(e, v, l);
+    if (e.op == 'river') {
+      const k = (l + REL.indexOf(e.who)) % 4;
+      let n = -1,
+        hit = false;
+      for (let i = 0; i < m.length; i++) {
+        const d = m[i].dapai;
+        if (d && d.l == k && ++n == e.index) {
+          if (C.called(m, i)) throw Error('这张牌被鸣走了，不能换');
+          d.p = IN(e.to) + d.p.slice(2);
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) throw Error('牌河没有这一张');
+    } else if (e.op == 'hand') {
+      const a = IN(e.from),
+        b = IN(e.to);
+      const z = m.filter(x => x.zimo && x.zimo.l == l && x.zimo.p == a);
+      if (z.length) z[z.length - 1].zimo.p = b;
+      else {
+        const g = {};
+        for (const x of m[0].qipai.shoupai[l].match(/[mpsz]\d+/g)) g[x[0]] = [...x.slice(1)];
+        const i = (g[a[0]] || []).indexOf(a[1]);
+        if (i < 0) throw Error('手里没有 ' + e.from);
+        g[a[0]].splice(i, 1);
+        (g[b[0]] = g[b[0]] || []).push(b[1]);
+        const val = x => (x == '0' ? 5 : +x);
+        m[0].qipai.shoupai[l] = [...'mpsz']
+          .filter(s => g[s] && g[s].length)
+          .map(s => s + g[s].sort((x, y) => val(x) - val(y) || (y == '0') - (x == '0')).join(''))
+          .join('');
+      }
+    } else if (e.op == 'dora') m[0].qipai.baopai = IN(e.indicator);
+    else if (e.op == 'unriichi') {
+      const k = (l + REL.indexOf(e.who)) % 4;
+      for (const x of m) if (x.dapai && x.dapai.l == k) x.dapai.p = x.dapai.p.replace('*', '');
+    } else if (['scores', 'flat_scores', 'round_start'].includes(e.op)) late.push(e);
+    else throw Error('不认识的改动 ' + e.op);
+  }
+  const w = C.ok(m, l);
+  if (w) throw Error('改出来的牌谱不合法：' + w.replace(/[mps]\d|z[1-7]/g, nm));
+  let j = toMjai(m, l);
+  for (const e of late) {
+    if (e.op == 'flat_scores') j = flat(j);
+    else if (e.op == 'round_start') j = shiftRound(j, (4 - v[0].qipai.jushu) % 4);
+    else {
+      {
+        const want = 100000 - 1000 * v[0].qipai.lizhibang;
+        if (e.values.reduce((a, b) => a + b) != want) throw Error('四家点数合计应为 ' + want);
+      }
+      j = sk(j, x => {
+        x.scores = [...x.scores];
+        e.values.forEach((s, k) => (x.scores[(j.id + k) % 4] = s));
+        return x;
+      });
+    }
+  }
+  return j;
+}
+module.exports = { factors, apply, danger, REL };
