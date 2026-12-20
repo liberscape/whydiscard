@@ -271,6 +271,24 @@ class 设置(Base):
         self.assertFalse(llm.save({'base_url': 'http://127.0.0.1:1234/v1', 'key': ''})['has_key'])
         self.assertTrue(llm.public()['ready'])                                  # 本机服务可以不填 key
 
+    @unittest.skipUnless(os.name == 'nt', '加密用的是 Windows 的功能')
+    def test_key_加密保存(self):
+        f = llm.settings_file()
+        llm.save({'base_url': 'https://a.example/v1', 'model': 'm', 'key': KEY})
+        self.assertNotIn(KEY, f.read_text(encoding='utf-8'))
+        self.assertEqual((llm.load()['key'], llm.public()['key_state']), (KEY, 'sealed'))
+        # 以前的版本存的明文：照样能用，启动时换成加密的，别的设置不变
+        old = {'base_url': 'https://a.example/v1', 'model': 'm', 'key': KEY, 'extra': {'temperature': .3}, 'prompt': '我的提示词', 'tests': 3, 'tokens': 9000}
+        f.write_text(json.dumps(old), encoding='utf-8')
+        self.assertEqual((llm.load(), llm.public()['key_state']), (old, 'plain'))
+        llm.seal_old()
+        self.assertNotIn(KEY, f.read_text(encoding='utf-8'))
+        self.assertEqual((llm.load(), llm.public()['key_state']), (old, 'sealed'))
+        # 换了电脑或账号，解不开：当作没有 key，并且说出来
+        f.write_text(json.dumps({**json.loads(f.read_text(encoding='utf-8')), 'key_sealed': 'AAAA'}), encoding='utf-8')
+        self.assertEqual((llm.load()['key'], llm.public()['has_key'], llm.public()['key_state']), ('', False, 'lost'))
+        self.assertFalse(llm.save({'clear_key': True})['key_state'])
+
     def test_填错时拒绝(self):
         for q in ({'base_url': 'http://a.example/v1'}, {'base_url': 'a.example'}, {'base_url': 'https://u:p@a.example'}, {'key': '密钥'}, {'key': 'a b'},
                   {'extra': '[1]'}, {'extra': '{'}, {'extra': '{"model":"x"}'}, {'tokens': 'abc'}):

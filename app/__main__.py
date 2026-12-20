@@ -7,7 +7,7 @@ import time
 import traceback
 import webbrowser
 
-from . import i18n, local, service, window
+from . import i18n, llm, local, service, window
 from .server import analyses, make_server
 
 
@@ -129,8 +129,9 @@ def tell(text, box=False):
 
 
 def warm_up():
-    """先在后台加载推理部分，导入牌谱时就不用等。顺便清掉以前意外退出时留下的临时文件"""
+    """先在后台加载推理部分，导入牌谱时就不用等。顺便清掉以前意外退出时留下的临时文件，把以前明文存的 key 加密"""
     service.sweep()
+    llm.seal_old()
     try:
         service.load()                     # 缺权重时也先加载，CPU 不支持之类的问题能早点说
         service.engine()

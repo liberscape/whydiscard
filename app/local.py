@@ -1,8 +1,11 @@
 """数据文件夹（默认 ~/.nazekiru）里的几个小文件，和写文件的办法。
 
 - ui.json：界面设置、拖出来的大小、界面语言。存在这里而不是窗口的浏览器数据里：那边按“网址 + 端口”分开存，换个端口就像全丢了
+- seal / unseal：LLM 的 key 用 Windows 自带的办法（DPAPI）加密后再存
 - running.json：正开着的窗口在哪个端口。8317 用不了、换了端口时，再双击一次图标还能找到它
 """
+import base64
+import ctypes
 import json
 import os
 import sys
@@ -36,6 +39,41 @@ def read_json(path):
     except (OSError, ValueError):
         return {}
     return x if isinstance(x, dict) else {}
+
+
+# ---------- 加密 ----------
+# 只有这台电脑上的同一个 Windows 账号能解开：文件被拷走、发给别人、别的账号来读都没用。
+# 挡不住在你自己账号下运行的恶意程序，它也能请系统解密
+class _Blob(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('data', ctypes.c_void_p)]
+
+
+def _dpapi(name, data):
+    crypt, kernel = ctypes.WinDLL('crypt32', use_last_error=True), ctypes.WinDLL('kernel32')
+    buf, out = ctypes.create_string_buffer(data, len(data)), _Blob()
+    silent = 1                                                # 不弹系统对话框
+    if not getattr(crypt, name)(ctypes.byref(_Blob(len(data), ctypes.addressof(buf))), None, None, None, None, silent, ctypes.byref(out)):
+        raise OSError(ctypes.get_last_error(), name)
+    try:
+        return ctypes.string_at(out.data, out.size)
+    finally:
+        kernel.LocalFree(ctypes.c_void_p(out.data))
+
+
+def seal(text):
+    """加密成一段文字。系统没有这个功能（不是 Windows）或加密失败时返回 None"""
+    try:
+        return base64.b64encode(_dpapi('CryptProtectData', text.encode('utf-8'))).decode('ascii') if os.name == 'nt' else None
+    except OSError:
+        return None
+
+
+def unseal(text):
+    """解不开（换了电脑或账号、文件坏了）返回 None"""
+    try:
+        return _dpapi('CryptUnprotectData', base64.b64decode(text)).decode('utf-8') if os.name == 'nt' else None
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 # ---------- 界面设置 ----------

@@ -1,6 +1,7 @@
 """LLM 接口：兼容 OpenAI 格式的聊天接口，标准库实现。
 
-设置（含 key）以明文存在本机用户目录的 .nazekiru/llm.json，不进项目、不写进过程记录。
+设置存在本机用户目录的 .nazekiru/llm.json，不进项目；key 用 Windows 账号加密后再存（见 local.seal），不写进过程记录。
+别的系统没有对应的办法，key 是明文，文件只有自己能读。
 """
 import ipaddress
 import json
@@ -25,20 +26,44 @@ def settings_file():
 
 
 def load():
-    try:
-        raw = json.loads(settings_file().read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        raw = {}
+    raw = local.read_json(settings_file())
     c = {'base_url': '', 'model': '', 'key': '', 'extra': {}, 'prompt': '', **{k: v[2] for k, v in LIMITS.items()}}
     c.update({k: raw[k] for k in c if k in raw})
+    if raw.get('key_sealed'):
+        c['key'] = local.unseal(raw['key_sealed']) or ''
     return c
+
+
+def _write(c):
+    sealed = local.seal(c['key']) if c['key'] else None
+    f = settings_file()
+    local.write_json(f, {**{k: v for k, v in c.items() if k != 'key'}, **({'key_sealed': sealed} if sealed else {'key': c['key']})})
+    if os.name != 'nt':
+        f.chmod(0o600)
+
+
+def seal_old():
+    """以前的版本存的是明文 key：换成加密的。软件启动时做一次"""
+    if local.read_json(settings_file()).get('key') and os.name == 'nt':
+        try:
+            _write(load())
+        except OSError:
+            pass                           # 写不了就维持原样，设置页会照实说是明文
+
+
+def _key_state():
+    """key 现在怎么存着：sealed 加密、plain 明文、lost 解不开、空是没有"""
+    raw = local.read_json(settings_file())
+    if raw.get('key_sealed'):
+        return 'sealed' if local.unseal(raw['key_sealed']) else 'lost'
+    return 'plain' if raw.get('key') else ''
 
 
 def public():
     """给界面看的设置：只说有没有 key，不给出 key 本身"""
     c = load()
     has_key = bool(c.pop('key'))
-    return {**c, 'extra': json.dumps(c['extra'], ensure_ascii=False) if c['extra'] else '', 'has_key': has_key,
+    return {**c, 'extra': json.dumps(c['extra'], ensure_ascii=False) if c['extra'] else '', 'has_key': has_key, 'key_state': _key_state(),
             'ready': bool(c['base_url'] and c['model'] and (has_key or _is_local(c['base_url']))),
             'default_prompt': prompts.DEFAULT[i18n.lang()], 'file': str(settings_file()), 'ranges': {k: v[:2] for k, v in LIMITS.items()}}
 
@@ -90,13 +115,7 @@ def save(q):
                 c[k] = min(high, max(low, int(q[k] or default)))
             except (TypeError, ValueError):
                 raise UserError(T('次数和 token 上限要填整数。')) from None
-    f = settings_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix('.tmp')
-    tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding='utf-8')
-    if os.name != 'nt':
-        tmp.chmod(0o600)
-    tmp.replace(f)
+    _write(c)
     return public()
 
 
