@@ -142,7 +142,7 @@ def _open(cfg, body):
     url = cfg['base_url']
     if not url.endswith('/chat/completions'):
         url += '/chat/completions'
-    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'User-Agent': 'nazekiru'}
+    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'User-Agent': 'WhyDiscard'}
     if cfg['key']:
         headers['Authorization'] = 'Bearer ' + cfg['key']
     handlers = [_NoRedirect] + ([urllib.request.ProxyHandler({})] if _is_local(cfg['base_url']) else [])

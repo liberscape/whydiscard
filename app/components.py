@@ -3,7 +3,7 @@
 都放在 ~/.nazekiru/components/（卸载就是删掉对应文件夹，不改系统 PATH，不碰使用者已有的 Python）：
 - tools/uv/uv.exe：装 Python 和包用的 uv（从 uv 官方发布页下载，校验 SHA-256）
 - python/：uv 装的独立 Python 3.14（RiichiLM 要求 3.14，本软件自己用的 Python 不变）
-- riichilm/：PyTorch 运行环境（界面上叫“PyTorch 运行环境”）。venv 里是 PyTorch（CPU 版或 NVIDIA 显卡版）和 transformers；
+- riichilm/：PyTorch 运行环境（界面上叫“PyTorch 运行环境”）。先装在 riichilm-new/，装好再换过来。venv 里是 PyTorch（CPU 版或 NVIDIA 显卡版）和 transformers；
   RiichiLM 要它；装的是显卡版时，Miai 也借它在显卡上算（prototype/miai_gpu）；
   src 是固定版本的 RiichiLM 源码（从 GitHub 下载，核对提交号）；component.json 记着装的是哪一版
 - akochan/：Akochan 的 Windows 版（packaging/build_akochan.sh 编译；AI 部分不改）
@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 
 from . import local, models
-from .i18n import T
+from .i18n import T, join
 
 UV = {'version': '0.14.0', 'url': 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip',
       'sha256': '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'}
@@ -141,7 +141,7 @@ def _say(text, pct=None):
 
 def _download(url, dest, sha256=None, label=''):
     import hashlib
-    req = urllib.request.Request(url, headers={'User-Agent': 'nazekiru'})
+    req = urllib.request.Request(url, headers={'User-Agent': 'WhyDiscard'})
     h = hashlib.sha256()
     with urllib.request.urlopen(req, timeout=60) as r, open(dest, 'wb') as f:
         total = int(r.headers.get('Content-Length') or 0)
@@ -233,21 +233,55 @@ def _install_riichilm(variant):
     if free < need:
         raise RuntimeError(T('磁盘空间不够：需要约 {a} GB，{p} 所在的盘只剩 {b} GB', a=round(need / 2**30, 1), p=str(local.home()), b=round(free / 2**30, 1)))
     uv = _uv()
-    c = root() / 'riichilm'
+    c = root() / 'riichilm-new'                  # 先装到旁边，装好了再换上去：失败或取消时，原来能用的还在
     shutil.rmtree(c, ignore_errors=True)
     c.mkdir(parents=True)
     _run([uv, 'python', 'install', PYTHON, '--no-bin'], T('正在安装 Python {v}（只给 RiichiLM 用）', v=PYTHON))
-    _run([uv, 'venv', str(c / 'venv'), '--python', PYTHON], T('正在建立独立环境'))
+    _run([uv, 'venv', str(c / 'venv'), '--python', PYTHON, '--relocatable'], T('正在建立独立环境'))
     py = str(c / 'venv' / 'Scripts' / 'python.exe')
     _run([uv, 'pip', 'install', '--python', py, TORCH, '--index-url', v['index']],
          T('正在安装 PyTorch（{what}，约 {n} GB，时间较长）', what=T('显卡版') if variant != 'cpu' else T('CPU 版'), n=v['download']))
     _run([uv, 'pip', 'install', '--python', py, *PACKAGES], T('正在安装 transformers'))
     _riichilm_src(c)
-    _run([py, '-I', '-c', 'import torch, transformers; print("torch", torch.__version__, "cuda", torch.cuda.is_available())'], T('正在检查'))
     with open(c / 'component.json', 'w', encoding='utf-8') as h:
         json.dump({'variant': variant, 'python': PYTHON, 'torch': TORCH, 'packages': PACKAGES, 'commit': RIICHILM['commit'],
                    'installed': time.strftime('%Y-%m-%d %H:%M')}, h, indent=1)
+    _run([py, '-I', '-c', 'import torch, transformers; print("torch", torch.__version__, "cuda", torch.cuda.is_available())'], T('正在检查'))
+    _swap(c, root() / 'riichilm')
     shutil.rmtree(root() / '.uv-cache', ignore_errors=True)            # 缓存有好几 GB，装完就删
+
+
+def _stop_using():
+    """用着 PyTorch 运行环境的 AI 先停下，不然文件被占着，换不掉也删不掉"""
+    models.forget('riichilm')
+    models.forget('miai')                       # Miai 借这个环境用显卡
+
+
+def _rename(a, b):
+    for wait in (.2, .5, 1, 2, 0):                # 刚停下的程序，文件可能过一会儿才放开
+        try:
+            return a.rename(b)
+        except PermissionError:
+            if not wait:
+                raise RuntimeError(T('{p} 里的文件正被占用，没法替换。请重新启动“为何切”再试一次。', p=str(a))) from None
+            time.sleep(wait)
+            _stop_using()
+
+
+def _swap(new, to):
+    """用装好的新环境替换旧的；换不了时旧的原样留着"""
+    old = to.with_name(to.name + '-old')
+    shutil.rmtree(old, ignore_errors=True)
+    _stop_using()
+    if to.exists():
+        _rename(to, old)
+    try:
+        _rename(new, to)
+    except Exception:
+        if old.exists():
+            old.rename(to)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def install(name, variant=None):
@@ -273,13 +307,11 @@ def install(name, variant=None):
         except Exception as e:                  # 失败原因原样给使用者看
             err = str(e) or type(e).__name__
         if err:
-            shutil.rmtree(root() / 'riichilm', ignore_errors=True)
-            shutil.rmtree(root() / 'riichilm-dl', ignore_errors=True)
+            for d in ('riichilm-new', 'riichilm-dl'):
+                shutil.rmtree(root() / d, ignore_errors=True)
         with _lock:
             JOB.update(done=True, error=err, text=err or T('安装完成'), pct=None if err else 1, seconds=round(time.time() - JOB['started']))
             JOB['log'].append(JOB['text'])
-        models.forget('riichilm')
-        models.forget('miai')                       # Miai 借这个环境用显卡
 
     threading.Thread(target=work, daemon=True).start()
     return status()
@@ -296,19 +328,29 @@ def cancel():
     return status()
 
 
+def _delete(*names):
+    """刚停下的程序，文件可能过一会儿才放开，多试几次；还删不掉就说清楚"""
+    for wait in (.2, .5, 1, 2, 0):
+        left = [root() / d for d in names if (root() / d).exists()]
+        for d in left:
+            shutil.rmtree(d, ignore_errors=True)
+        if not (left := [d for d in left if d.exists()]):
+            return
+        time.sleep(wait)
+    raise RuntimeError(T('有文件正被占用，没有删干净：{p}。请重新启动“为何切”再删一次。', p=join(map(str, left))))
+
+
 def remove(name):
     """删掉一个组件（界面上先让使用者确认）。RiichiLM 连同只给它用的 Python 一起删"""
     with _lock:
         if JOB and not JOB.get('done'):
             raise RuntimeError(T('正在安装，先等它结束或取消'))
     if name == 'riichilm':
-        models.forget('riichilm')
-        models.forget('miai')
-        for d in ('riichilm', 'python', '.uv-cache'):
-            shutil.rmtree(root() / d, ignore_errors=True)
+        _stop_using()
+        _delete('riichilm', 'riichilm-old', 'python', '.uv-cache')
     elif name == 'akochan':
         models.forget('akochan')
-        shutil.rmtree(root() / 'akochan', ignore_errors=True)
+        _delete('akochan')
     else:
         raise ValueError(name)
     return status()

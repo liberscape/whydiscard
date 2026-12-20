@@ -345,7 +345,6 @@
  "改条件重跑（手动）": ["Rerun with changes (manual)", "条件を変えて再計算（手動）"],
  "改条件重跑（LLM 设计）": ["Rerun with changes (designed by the LLM)", "条件を変えて再計算（LLM が設計）"],
  "{round} 事件{n}": ["{round}, event {n}", "{round} イベント{n}"],
- "重跑失败": ["Rerun failed", "再計算に失敗しました"],
  "这次分析已经关闭，请重新导入牌谱。": ["This analysis has been closed. Please open the log again.", "この解析は終了しています。牌譜を読み込み直してください。"],
  "请求里缺少必要的数字。": ["A required number is missing from the request.", "リクエストに必要な数値がありません。"],
  "程序内部出错：{e}": ["Internal error: {e}", "内部エラー：{e}"],
@@ -866,5 +865,11 @@
  "第三方声明": ["Third-party notices", "サードパーティー告知"],
  "程序在 {a}，你的数据（设置、牌谱记录、权重、组件）在 {b}。": ["The program is in {a}. Your data (settings, saved logs, weights, components) is in {b}.", "プログラムは {a}、あなたのデータ（設定・牌譜の記録・重み・コンポーネント）は {b} にあります。"],
  "本机服务用的端口，不写就用 {port}": ["port for the local service (default: {port})", "ローカルサービスのポート（省略時は {port}）"],
- "端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。": ["Port {port} is reserved by the system or not permitted. Use --port to choose another one.", "ポート {port} はシステムが予約しているか、使う権限がありません。--port で別のポートを指定してください。"]
+ "端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。": ["Port {port} is reserved by the system or not permitted. Use --port to choose another one.", "ポート {port} はシステムが予約しているか、使う権限がありません。--port で別のポートを指定してください。"],
+ "改牌谱的程序没有跑成：{e}": ["The program that edits the log failed: {e}", "牌譜を書き換えるプログラムが失敗しました：{e}"],
+ "{p} 里的文件正被占用，没法替换。请重新启动“为何切”再试一次。": ["Files in {p} are in use, so they could not be replaced. Please restart WhyDiscard and try again.", "{p} のファイルが使用中のため、置き換えられませんでした。「なぜ切る」を再起動して、もう一度お試しください。"],
+ "有文件正被占用，没有删干净：{p}。请重新启动“为何切”再删一次。": ["Some files are in use and could not be deleted: {p}. Please restart WhyDiscard and delete again.", "使用中のファイルがあり、削除しきれませんでした：{p}。「なぜ切る」を再起動して、もう一度削除してください。"],
+ "这一手的要素表没有算成，原因在“查看过程”里。别的手不受影响。": ["The factor table for this decision could not be computed. The reason is in \"View process\". Other decisions are not affected.", "この局面の要素表は計算できませんでした。理由は「過程を見る」にあります。ほかの局面には影響しません。"],
+ "再算一次": ["Try again", "もう一度計算する"],
+ "没有算成，原因在“查看过程”里": ["could not be computed; see \"View process\" for the reason", "計算できませんでした（理由は「過程を見る」）"]
 }

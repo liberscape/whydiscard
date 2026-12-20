@@ -408,16 +408,27 @@ def _torch_gpu():
     return rl if rl and rl['variant'] != 'cpu' and components.gpu() and components.gpu().get('variant') else None
 
 
+def _drop(keys):
+    for k in keys:
+        e = _engines.pop(k)
+        if hasattr(e, 'close'):
+            try:
+                e.close()
+            except Exception:
+                pass
+
+
 def forget(kind):
     """关掉并丢掉某种 AI 已载入的推理对象（换了或删了它的运行环境之后）"""
     with _lock:
-        for k in [k for k, v in _engines.items() if getattr(v, 'kind', None) == kind]:
-            e = _engines.pop(k)
-            if hasattr(e, 'close'):
-                try:
-                    e.close()
-                except Exception:
-                    pass
+        _drop([k for k, v in _engines.items() if getattr(v, 'kind', None) == kind])
+
+
+def trim(used):
+    """只留 used 里的推理对象和设置里选着的 AI，其余关掉"""
+    files = {(e['sha256'], e['file']) for e in chosen()}
+    with _lock:
+        _drop([k for k, v in _engines.items() if k[:2] not in files and not any(v is x for x in used)])
 
 
 def label(entry):

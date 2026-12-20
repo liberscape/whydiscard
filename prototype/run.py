@@ -9,16 +9,28 @@ import numpy as np
 from mortal_net import ACT, TILE, PlayerState, balance, default, gaps, scores
 
 
+class NodeError(RuntimeError):
+    """engine.js 没有跑成，内容是它的报错。missing：这台电脑上找不到 Node"""
+
+    def __init__(self, text, missing=False):
+        super().__init__(text)
+        self.missing = missing
+
+
 def node(*a):
-    r = subprocess.run(
-        [os.environ.get('NAZEKIRU_NODE', 'node'), os.path.join(HERE, 'engine.js'), *map(str, a)],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-    )  # 没有命令行窗口的程序里，不加这个会闪黑框
+    try:
+        r = subprocess.run(
+            [os.environ.get('NAZEKIRU_NODE', 'node'), os.path.join(HERE, 'engine.js'), *map(str, a)],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )  # 没有命令行窗口的程序里，不加这个会闪黑框
+    except FileNotFoundError:
+        raise NodeError('找不到 Node', missing=True) from None
     if r.returncode:
-        raise SystemExit(r.stderr.strip().split('\n')[-1] if not r.stderr else r.stderr)
+        raise NodeError(r.stderr.strip() or f'engine.js 退出码 {r.returncode}')
 
 
 def dump(f, x):
@@ -294,10 +306,14 @@ if __name__ == '__main__':
     t = time.time()
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    with tempfile.TemporaryDirectory() as tmp:
-        f, P, D, F = analyze(A.record, A.seat, tmp)
-        R = report(P, D, F)
-        open(A.out + '.md', 'w', encoding='utf-8').write(R)
-        dump(A.out + '.json', {'decisions': D, 'factors': F})
-        print(R)
-        print(f'\n用时 {time.time()-t:.0f} 秒 → {A.out}.md / {A.out}.json')
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            f, P, D, F = analyze(A.record, A.seat, tmp)
+    except NodeError as e:
+        sys.exit(str(e))
+    R = report(P, D, F)
+    with open(A.out + '.md', 'w', encoding='utf-8') as h:
+        h.write(R)
+    dump(A.out + '.json', {'decisions': D, 'factors': F})
+    print(R)
+    print(f'\n用时 {time.time()-t:.0f} 秒 → {A.out}.md / {A.out}.json')

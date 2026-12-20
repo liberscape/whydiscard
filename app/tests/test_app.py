@@ -345,6 +345,125 @@ class 前几局跟着换座位(unittest.TestCase):
         self.assertEqual([e['kyoku'] for e in pre if e['type'] == 'start_kyoku'], [1])
 
 
+class _Broken:
+    """测试用的 AI：平时和主 AI 一样，ok 关掉后一算就出意外错误（显存不足之类）"""
+    kind = 'miai'
+
+    def __init__(self, base):
+        self.base, self.ok = base, False
+
+    def logits_at(self, P, points):
+        return self.base.logits_at(P, points)
+
+    def logits_final(self, js):
+        if not self.ok:
+            raise RuntimeError('模拟：显存不足')
+        return self.base.logits_final(js)
+
+
+class 出错也不能停(unittest.TestCase):
+    """后台、子进程出了意外，要说清楚原因，别的功能照常"""
+    @classmethod
+    def setUpClass(cls):
+        cls.main = models.chosen()[0]
+        cls.bad = _Broken(models.engine(cls.main))
+        cls.a = Analysis(read(service.DEMO), 2, [{**cls.main, 'id': 'bad', 'kind': 'miai', 'engine': cls.bad}])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.a.close()
+
+    def test_算的时候出错_记下原因接着算_可以重来(self):
+        a = self.a
+        self.assertTrue(a.wait(60))                                    # 以前线程会死掉，永远等不到
+        s = a.factor_status()
+        self.assertEqual((s['left'], {x['state'] for x in s['hands'].values()}, s['working']), (0, {'failed'}, None))
+        self.assertIn('显存不足', next(x['原因'] for x in a.trace if '原因' in x))
+        key = next(iter(a.V))
+        self.assertTrue(a.detail(*key)['factors']['failed'])
+        self.assertTrue(next(h for h in a.overview()['hands'] if (h['round'], h['event']) == key)['factors']['failed'])
+        self.bad.ok = True
+        a.retry(*key)
+        self.assertTrue(a.wait(60))
+        self.assertEqual(sum(x['state'] == 'ready' for x in a.factor_status()['hands'].values()), 1)      # 只重算要的那一手
+        self.assertIn('items', a.detail(*key)['factors'])
+
+    def test_没算成的存下来后_下次打开再算(self):
+        from app import history
+        self.bad.ok = False
+        self.addCleanup(setattr, self.bad, 'ok', True)
+        a = Analysis(read(service.DEMO), 2, self.a.ais, remember=True)
+        self.addCleanup(history.remove, a.id)
+        self.assertTrue(a.wait(60))
+        a.close()
+        self.assertEqual(history.rows()[0]['left'], len(a.V))
+        x = history.load(a.id)
+        self.assertEqual({t for row in x['tables'].values() for t in row}, {'pending'})
+        with mock.patch.object(models, 'scan', lambda *k: []), mock.patch.object(models, 'chosen', lambda *k: []):
+            b = Analysis(x['record'], x['seat'], saved=x)             # 一个 AI 都没有，以前的记录照样能看
+            self.addCleanup(b.close)
+            self.assertEqual(b.overview()['total'], a.overview()['total'])
+            key = next(iter(b.V))
+            self.assertTrue(b.detail(*key)['factors']['gone'])
+
+    def test_子进程失败时说得清楚(self):
+        a, run = self.a, service.load()
+        key = next(k for k in a.decisions if k not in a.V and not a._after_reach(*k) and k not in a.extra)
+        acts = list(a.decisions[key]['q'])[:2]
+        with mock.patch.object(run, 'node', side_effect=run.NodeError('Error: 点数合计不对')):
+            with self.assertRaises(UserError) as c:
+                a.compare(*key, *acts)
+            self.assertEqual(c.exception.args[0], '点数合计不对')
+        with mock.patch.object(run, 'node', side_effect=run.NodeError('', missing=True)), self.assertRaises(UserError) as c:
+            a.compare(*key, *acts)
+        self.assertIn('Node', c.exception.args[0])
+        with self.assertRaises(run.NodeError) as c:                     # 真的让它失败一次
+            run.node('prep', 'Z:/没有这个文件', 0, 'x')
+        self.assertTrue(str(c.exception))
+
+    def test_过程记录一边写一边存(self):
+        stop, trace = threading.Event(), [{'步骤': '一'}]
+
+        def write():
+            n = 0
+            while not stop.is_set():
+                n += 1
+                trace[0][f'k{n % 4000}'] = {'x': [n]}
+                trace[0].pop(f'k{(n - 2000) % 4000}', None)
+        t = threading.Thread(target=write)
+        t.start()
+        try:
+            for _ in range(300):
+                json.dumps(service.frozen(trace))                      # 以前会报 dictionary changed size during iteration
+        finally:
+            stop.set()
+            t.join()
+
+    def test_有文件被占着也能关闭(self):
+        a = Analysis(read(service.DEMO), 2, self.a.ais)
+        with open(os.path.join(a.tmp, 'busy'), 'w'):
+            a.close()
+
+    def test_不用的AI从内存里放掉(self):
+        closed = []
+        fake = lambda name: mock.Mock(close=lambda: closed.append(name))
+        old = dict(models._engines)
+        self.addCleanup(lambda: (models._engines.clear(), models._engines.update(old)))
+        spare, used = fake('没用的'), fake('正在看的')
+        models._engines.update({('x', 'x', None, False): spare, ('y', 'y', None, False): used})
+        models.trim([used])
+        self.assertEqual(closed, ['没用的'])
+        self.assertEqual({k: v for k, v in models._engines.items() if k[0] != 'y'}, old)       # 设置里选着的留着
+        a = self.a
+        self.assertEqual(a.unload(), [x for x in a.engines if x])                              # 正在看的这份
+        a.pause()
+        with a._mx:
+            self.assertTrue(a._mx.wait_for(lambda: not a._running, 60))
+        self.assertEqual((a.unload(), a.engines), ([], [None]))
+        a.resume()
+        self.assertIs(a._engine(0), self.bad)                                                  # 再用到时重新载入
+
+
 class _Other:
     """测试用的第二个 AI：把默认 Mortal 的 Q 值放大并给每张牌加一点偏好，让两个 AI 有时意见不同"""
     def __init__(self, base, kind='mortal'):

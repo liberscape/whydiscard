@@ -4,18 +4,21 @@
 另存一份到 ~/.nazekiru/history（见 history.py），以后可以从主页回看，不用重新评估。
 每一步都记进 trace（过程记录），界面的“查看过程”直接显示它，以后 LLM 的调用也记在同一处。
 """
+import contextlib
 import importlib
 import json
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
 import time
 import uuid
+from pathlib import Path
 
-from . import history, models
+from . import history, local, models
 from .i18n import T, from_engine, join
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,9 +41,15 @@ class UserError(Exception):
     """可以给使用者看的错误；参数是 i18n.T(…)，显示时换成界面语言"""
 
 
+class NoLongerHere(UserError):
+    """回看时，当时用的 AI 已经不在了"""
+
+
 PROGRESS = {'text': None}                  # 正在进行的那次分析做到哪一步，首页等待时显示
 PENDING = 'pending'                        # 要素表还没算出来
 GONE = 'gone'                              # 回看时，当时没算完、现在又找不到那个 AI
+FAILED = 'failed'                          # 算的时候出了错。原因在过程记录里，可以再算一次；存进牌谱记录时当作没算过
+UNREADY = (PENDING, GONE, FAILED)
 SAVE_EVERY = 5                             # 后台边算边存，最多几秒存一次
 
 
@@ -50,6 +59,8 @@ def _progress(text):
 
 def _engine_error(e):
     """prototype 里权重和引擎的报错带着中文模板，换成能翻译的"""
+    if isinstance(e, UserError):
+        return e
     return UserError(T(e.template, **e.kw)) if hasattr(e, 'template') else UserError(T('程序内部出错：{e}', e=f'{type(e).__name__}: {e}'))
 
 
@@ -130,16 +141,23 @@ def status():
             'setup': {'url': WEIGHTS_URL, 'file': WEIGHTS_FILE, 'size_mb': WEIGHTS_MB, 'folder': str(models.folder())}}
 
 
-def _node(run, *args):
-    """prototype 的 node() 失败时抛 SystemExit，这里换成看得懂的错误"""
+@contextlib.contextmanager
+def _node_errors():
+    """里面要调用 Node 的，失败时把它的报错换成看得懂的"""
     try:
-        run.node(*args)
-    except SystemExit as e:
-        text = str(e)
-        hit = re.search(r'^(?:\w*Error): (.*)$', text, re.M)
-        raise UserError(from_engine(hit.group(1)) if hit else text[-300:]) from None
-    except FileNotFoundError:
-        raise UserError(T('找不到 Node，请先安装 Node 18 或更新的版本。')) from None
+        yield
+    except load().NodeError as e:
+        if e.missing:
+            raise UserError(T('找不到 Node，请先安装 Node 18 或更新的版本。')) from None
+        hit = re.search(r'^(?:\w*Error): (.*)$', str(e), re.M)
+        raise UserError(from_engine(hit.group(1)) if hit else T('改牌谱的程序没有跑成：{e}', e=str(e)[-300:])) from None
+
+
+def frozen(x):
+    """过程记录这类后台还在往里写的东西：逐层先复制，再慢慢用"""
+    if isinstance(x, dict):
+        return {k: frozen(v) for k, v in dict(x).items()}
+    return [frozen(v) for v in list(x)] if isinstance(x, list) else x
 
 
 def parse_record(text):
@@ -167,7 +185,7 @@ class Analysis:
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
         self._saving, self._saved_at = threading.Lock(), 0.
-        self._dir = tempfile.TemporaryDirectory(prefix='nazekiru-')
+        self._dir = tempfile.TemporaryDirectory(prefix=f'nazekiru-{os.getpid()}-', ignore_cleanup_errors=True)
         self.tmp = self._dir.name
         self._details = {}
         self._mx = threading.Condition()
@@ -235,7 +253,7 @@ class Analysis:
                 _progress(T('{ai} 正在拆解有攻防取舍的手', ai=self.names[0]))
                 for k, n in first:
                     self._unit(k, n)
-                ok = sum(1 for k in self.V if self.T[k][0] is not None)
+                ok = sum(isinstance(self.T[k][0], dict) for k in self.V)
                 s['说明'] = T('{n} 手，连原局面共 {m} 种条件组合，各按 6 种花色排列评估，合计 {k} 次', n=ok, m=combos, k=combos * 6)
 
     def _read(self, run, text, seat):
@@ -244,15 +262,17 @@ class Analysis:
         with open(record, 'w', encoding='utf-8') as h:
             h.write(text)
         self.prep = os.path.join(self.tmp, 'prep.json')
-        _node(run, 'prep', record, seat, self.prep)
-        self.P = run.loadj(self.prep)
-        _node(run, 'replay', self.prep, replay)                    # 逐步回放用的牌桌，四家信息全部可见
+        with _node_errors():
+            run.node('prep', record, seat, self.prep)
+            self.P = run.loadj(self.prep)
+            run.node('replay', self.prep, replay)                  # 逐步回放用的牌桌，四家信息全部可见
         self.R = run.loadj(replay)
 
     def _variants(self, run):
         """有攻防取舍的手，以及剥离要素后的各种局面"""
         import gamectx
-        self.V = {(q['round'], q['event']): q for q in run.variants(self.prep, run.pick(self.P, self.D), self.tmp)}
+        with _node_errors():
+            self.V = {(q['round'], q['event']): q for q in run.variants(self.prep, run.pick(self.P, self.D), self.tmp)}
         for q in self.V.values():                                  # 会看前几局的 AI（RiichiLM）要用；换了座位、局数的局面，前几局跟着换
             for j in q['all']:
                 j['prefix'] = gamectx.for_case(self.P, q['round'], j)
@@ -263,8 +283,8 @@ class Analysis:
         if q is None:
             import gamectx
             reach = self._after_reach(*key)                        # “立直时切哪张”：退回宣言之前剥离，再接上宣言
-            with _lock:
-                q = engine().strip(self.prep, [{'round': key[0], 'event': key[1] - reach}], self.tmp)[0]
+            with _lock, _node_errors():
+                q = load().strip(self.prep, [{'round': key[0], 'event': key[1] - reach}], self.tmp)[0]
                 if not q['all']:
                     raise UserError(T('剥离要素后的局面不合法，这一手没法拆解。'))
                 for j in q['all']:
@@ -281,7 +301,7 @@ class Analysis:
         self.id, self.made, self.trace = saved['id'], saved['time'], saved['trace']
         self.answers = {at(k): v for k, v in saved['answers'].items()}
         with _lock:
-            run = engine()
+            run = load()                                           # 看以前的结果用不到 AI，一个都没有也能打开
             self._read(run, text, seat)
             self.D = saved['decisions']
             self._variants(run)
@@ -294,7 +314,7 @@ class Analysis:
         self.T, self.factors = {}, {}
         for k, q in self.V.items():
             row = tables.get(k) or [PENDING] * len(self.ais)
-            self.T[k] = [(PENDING if usable[n] else GONE) if t in (PENDING, GONE) or (t and set(t['shapley']) != set(q['F'])) else t for n, t in enumerate(row)]
+            self.T[k] = [(PENDING if usable[n] else GONE) if t in UNREADY or (t and set(t['shapley']) != set(q['F'])) else t for n, t in enumerate(row)]
             if isinstance(self.T[k][0], dict):
                 self.factors[k] = {**{x: v for x, v in q.items() if x != 'all'}, **self.T[k][0]}
         self.M = {at(k): [x if isinstance(x, dict) else PENDING for x in v] for k, v in saved.get('scores', {}).items()}     # 以前存的没有这一项，要看时再算
@@ -310,22 +330,23 @@ class Analysis:
             o = self.overview()
             keep = ('id', 'sha256', 'kind', 'file', 'dll', 'name', 'note', 'default', 'bot')
             with self._mx:
-                tables = {f'{r},{e}': list(t) for (r, e), t in self.T.items()}
+                tables = {f'{r},{e}': [PENDING if x == FAILED else x for x in t] for (r, e), t in self.T.items()}      # 没算成的，下次打开再算
                 scores = {f'{r},{e}': [x if isinstance(x, dict) else None for x in m] for (r, e), m in self.M.items() if any(isinstance(x, dict) for x in m)}
+            left, answers = sum(x == PENDING for t in tables.values() for x in t), {k: list(v) for k, v in list(self.answers.items())}
             end = self.R[-1]['end']['scores']
             east = lambda i: (self.seat + i) % 4                  # 同分时，开局坐得靠前的名次在前
             try:
                 history.save(self.id, {
                     'time': self.made, 'seat': self.seat, 'names': self.record_names(), 'rounds': len(self.R), 'score': end[0],
                     'place': 1 + sum((-end[i], east(i)) < (-end[0], east(0)) for i in (1, 2, 3)),
-                    'total': o['total'], 'same': o['same'], 'ais': [a['short'] for a in o['ais']], 'left': o['factors_left'], 'asked': sum(map(len, self.answers.values())),
+                    'total': o['total'], 'same': o['same'], 'ais': [a['short'] for a in o['ais']], 'left': left, 'asked': sum(map(len, answers.values())),
                 }, {
                     'id': self.id, 'time': self.made, 'seat': self.seat, 'record': self.record(), 'names': self.names,
                     'ais': [{k: e.get(k) for k in keep} for e in self.ais], 'decisions': self.D, 'tables': tables, 'scores': scores,
-                    'answers': {f'{r},{e}': v for (r, e), v in self.answers.items()}, 'trace': self.trace,
+                    'answers': {f'{r},{e}': v for (r, e), v in answers.items()}, 'trace': frozen(self.trace),
                 })
-            except OSError as e:                                  # 磁盘满了之类：不影响正在看的分析
-                self.trace.append({'步骤': T('没能存进牌谱记录'), '原因': str(e)})
+            except Exception as e:                                # 磁盘满了之类：不影响正在看的分析
+                self.trace.append({'步骤': T('没能存进牌谱记录'), '原因': str(e) or type(e).__name__})
                 self.remember = False
             self._saved_at = time.monotonic()
 
@@ -337,7 +358,7 @@ class Analysis:
         import weights
         if self.engines[n] is None:
             if not os.path.exists(self.ais[n]['file']):
-                raise UserError(T('现在找不到当时用的 AI：{ai}。已有的结果照常能看，但没法再重跑。', ai=self.names[n]))
+                raise NoLongerHere(T('现在找不到当时用的 AI：{ai}。已有的结果照常能看，但没法再重跑。', ai=self.names[n]))
             try:
                 self.engines[n] = models.engine(self.ais[n])
             except (weights.WeightError, weights.EngineError) as e:
@@ -346,17 +367,14 @@ class Analysis:
 
     # ---------- 要素表（后台） ----------
     def _unit(self, key, n):
-        """算一手、一个 AI：全部选择的评分表，攻防难局另有默认两边的要素表"""
-        import weights
-        q, hard, m, t = self._case(key), key in self.V, None, None
+        """算一手、一个 AI：全部选择的评分表，攻防难局另有默认两边的要素表。出什么错都记下来接着算别的，不能让后台停住"""
+        hard, m, t = key in self.V, None, None
         try:
-            run = engine()
+            run, q = load(), self._case(key)
             Q = run.scores(q['all'], self._engine(n))
             m, t = run.matrix(Q, self._decision(*key)['q']), run.factor_table(q, Q) if hard else None
-        except UserError as e:                                    # 回看时，当时的 AI 已经不在了
-            self.trace.append({'步骤': T('{ai} 拆解失败', ai=self.names[n]), '原因': e.args[0]})
-            m = t = GONE
-        except (weights.WeightError, weights.EngineError) as e:
+        except Exception as e:
+            m = t = GONE if isinstance(e, NoLongerHere) else FAILED
             self.trace.append({'步骤': T('{ai} 拆解失败', ai=self.names[n]), '原因': _engine_error(e).args[0]})
         with self._mx:
             self.M.setdefault(key, [PENDING] * len(self.ais))[n] = m
@@ -365,6 +383,21 @@ class Analysis:
             if hard and n == 0 and isinstance(t, dict):
                 self.factors[key] = {**{k: v for k, v in q.items() if k != 'all'}, **t}
             self._mx.notify_all()
+
+    def retry(self, round_, event):
+        """使用者要把没算成的再算一次"""
+        key = (round_, event)
+        self._decision(*key)
+        with self._mx:
+            for row in (self.M.get(key), self.T.get(key)):
+                for n, x in enumerate(row or []):
+                    if x == FAILED:
+                        row[n] = PENDING
+                        if (key, n) not in self._queue:
+                            self._queue.append((key, n))
+        self.first(key)
+        self.resume()
+        return {'ok': True}
 
     def pause(self):
         """使用者去看别的分析了：算完手上这一项就停，免得几份分析抢 CPU"""
@@ -378,29 +411,35 @@ class Analysis:
                 self._running = True
                 threading.Thread(target=self._work, daemon=True).start()
 
+    def _next(self):
+        """后台要算的下一项；没有了、暂停了、关闭了返回 None，后台线程就此结束"""
+        with self._mx:
+            if self._closed or self._paused or not self._queue:
+                self._busy, self._running = None, False
+                self._mx.notify_all()
+                return None
+            self._busy = self._queue.pop(0)
+            return self._busy
+
     def _work(self):
-        while True:
-            with self._mx:
-                stop = self._closed or self._paused or not self._queue
-                if stop:
-                    self._busy = None
-                    self._running = False
-                    self._mx.notify_all()
-                else:
-                    key, n = self._busy = self._queue.pop(0)
-            if stop:
-                if not self._closed:                              # 关闭时由 close() 存
-                    self.save(force=True)
-                return
+        while unit := self._next():
             self.save()
-            r = self.P['rounds'][key[0]]
-            with self.step(T('后台：{ai} 拆解 {round} 事件{n}', ai=self.names[n], round=T(r['name']), n=key[1])) as s:
+            key, n = unit
+            with self.step(T('后台：{ai} 拆解 {round} 事件{n}', ai=self.names[n], round=T(self.P['rounds'][key[0]]['name']), n=key[1])) as s:
                 self._unit(key, n)
-                import mortal_net
-                swaps = len(mortal_net.swaps_for(self.engines[n])) if self.engines[n] else 6
-                m = len(self._case(key)['all'])
-                s['说明'] = T('没有算成，原因见上一条') if self.M[key][n] in (GONE, None) else T('做不了：剥离要素后，这一手已经做不了要比较的动作') if key in self.V and self.T[key][n] is None else (
-                    T('{m} 种条件组合，各按 6 种花色排列评估', m=m) if swaps == 6 else T('{m} 种条件组合；这个 AI 换花色结果不变，各评估 1 次', m=m))
+                s['说明'] = self._said(key, n)
+        if not self._closed:                                      # 关闭时由 close() 存
+            self.save(force=True)
+
+    def _said(self, key, n):
+        if not isinstance(self.M[key][n], dict):
+            return T('没有算成，原因见上一条')
+        if key in self.V and self.T[key][n] is None:
+            return T('做不了：剥离要素后，这一手已经做不了要比较的动作')
+        import mortal_net
+        m, e = len(self._case(key)['all']), self.engines[n]
+        once = e is not None and len(mortal_net.swaps_for(e)) != 6
+        return T('{m} 种条件组合；这个 AI 换花色结果不变，各评估 1 次', m=m) if once else T('{m} 种条件组合，各按 6 种花色排列评估', m=m)
 
     def first(self, key):
         """使用者正在看的那一手先算"""
@@ -431,7 +470,7 @@ class Analysis:
 
     @staticmethod
     def _state(x):
-        return x if x in (PENDING, GONE) else 'none' if x is None else 'ready'
+        return x if x in UNREADY else 'none' if x is None else 'ready'
 
     def record(self):
         with open(os.path.join(self.tmp, 'record.json'), encoding='utf-8') as h:
@@ -443,7 +482,17 @@ class Analysis:
             self._mx.notify_all()
         if not done:
             self.save(force=True)
+            with self._mx:
+                self._mx.wait_for(lambda: not self._running, 1)       # 手上那一项还在读写临时文件，等它一下；等不到的，下次启动时清理（sweep）
         self._dir.cleanup()
+
+    def unload(self):
+        """没在算的话放掉对 AI 的引用，再用到时重新载入。返回还在用的"""
+        with self._mx:
+            if self._running or not self._paused:
+                return [e for e in self.engines if e is not None]
+            self.engines = [None] * len(self.ais)
+            return []
 
     def step(self, title, **data):
         return _Step(self.trace, title, data)
@@ -455,7 +504,7 @@ class Analysis:
             r = self.P['rounds'][d['round']]
             key = (d['round'], d['event'])
             f = self.factors.get(key)
-            if f is None and key in self.V and self.T[key][0] in (PENDING, GONE):
+            if f is None and key in self.V and self.T[key][0] in UNREADY:
                 f = {'total': None, 'why': self.V[key]['why'], self.T[key][0]: True}   # 先标成攻防难局，算好后再填数
             step = self.step_of(d['round'], d['event'])
             end = self.R[d['round']]['end']
@@ -466,7 +515,7 @@ class Analysis:
                 'dealin': end.get('dealin') == 0 and end.get('dealinStep') == step + 1,     # 这一手打出的牌被荣和
                 'actual': self._act(d['actual']), 'best': self._act(d['best']), 'same': d['actual'] == d['best'],
                 'p_actual': d['p_actual'], 'p_best': d['p_best'], 'gap': d['gap'],
-                'mistake': self.is_mistake(d), 'factors': None if f is None else {'total': f['total'], 'why': f['why'], **{k: True for k in (PENDING, GONE) if f.get(k)}},
+                'mistake': self.is_mistake(d), 'factors': None if f is None else {'total': f['total'], 'why': f['why'], **{k: True for k in UNREADY if f.get(k)}},
                 **({'bests': [None if x is None else self._act(x['best']) for x in d['by']],
                     'split': len({x['best'] for x in d['by'] if x}) > 1} if multi else {}),
             })
@@ -500,7 +549,7 @@ class Analysis:
 
     @staticmethod
     def _act(i):
-        return engine().ACT[i]
+        return load().ACT[i]
 
     # ---------- 某一手 ----------
     def _decision(self, round_, event):
@@ -519,12 +568,12 @@ class Analysis:
         key = (round_, event)
         d = self._decision(round_, event)
         if key not in self._details:
-            run = engine()
+            run = load()
             at = event - 1 if self._after_reach(round_, event) else event
-            with _lock:
+            with _lock, _node_errors():
                 f1, f2 = os.path.join(self.tmp, 'q.json'), os.path.join(self.tmp, 't.json')
                 run.dump(f1, [{'round': round_, 'event': at}])
-                _node(run, 'table', self.prep, f1, f2)
+                run.node('table', self.prep, f1, f2)
                 table = run.loadj(f2)[0]
             self._details[key] = table
         table, (tiles, riichi) = self._details[key], self._info(key)
@@ -558,7 +607,7 @@ class Analysis:
         """攻防难局默认比较的两边"""
         with self._mx:
             f, row = self.factors.get(key), list(self.T.get(key) or [])
-        if f is None and (not row or row[0] not in (PENDING, GONE)):
+        if f is None and (not row or row[0] not in UNREADY):
             return None
         q = self.V[key]
         return self._shape(key, q['a'], q['b'], q['why'], q['F'], row)
@@ -571,7 +620,7 @@ class Analysis:
             raise UserError(T('要比较的两边必须是这一手能做的选择。'))
         if a == b:
             raise UserError(T('要比较的两边不能相同。'))
-        F, run = self._case(key)['F'], engine()
+        F, run = self._case(key)['F'], load()
         with self._mx:
             row = self.M.setdefault(key, [PENDING] * len(self.ais))
             for n, m in enumerate(row):
@@ -589,7 +638,7 @@ class Analysis:
         return self._shape(key, [a], [b], '自选', F, tables)
 
     def _shape(self, key, a, b, why, names, tables):
-        """各 AI 的要素表（或 PENDING / GONE / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b"""
+        """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b"""
         d, (tiles, riichi) = self.decisions[key], self._info(key)
         red = {'5mr': '5m', '5pr': '5p', '5sr': '5s'}
         danger = lambda side: max(99 if x == 'reach' else tiles.get(red.get(x, x), {}).get('danger', 0) for x in side)
@@ -600,7 +649,7 @@ class Analysis:
         out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”会误导，界面只写牌名
                'cold': [x for x in cold if x['ais']]}
         f = tables[0]
-        if f in (PENDING, GONE):
+        if f in UNREADY:
             return {f: True, **out}
         by = None
         if len(self.ais) > 1:
@@ -634,11 +683,11 @@ class Analysis:
             raise UserError(T('要比较的两边不能相同。'))
         if not isinstance(cases, list) or not 1 <= len(cases) <= 20 or not all(isinstance(c, dict) for c in cases):
             raise UserError(T('一次可以改 1 到 20 种条件。'))
-        run, main = engine(), self._engine(0)
+        run, main = load(), self._engine(0)
         import gamectx
         with _lock, self.step(T('改条件重跑（LLM 设计）') if by_llm else T('改条件重跑（手动）'), 局面=T('{round} 事件{n}', round=T(self.P['rounds'][round_]['name']), n=event),
                                AI=self.names[0], 比较={'正': a, '负': b}, 改动=_shown(cases)) as s:
-            try:
+            with _node_errors():
                 result = run.whatif(self.prep, {'round': round_, 'event': event, 'a': a, 'b': b, 'cases': cases}, self.tmp, main,
                                     context=lambda j: gamectx.for_case(self.P, round_, j))
                 for c, given in zip(result['cases'], cases):
@@ -646,9 +695,6 @@ class Analysis:
                     if 'error' in c:
                         c['error'] = from_engine(c['error'])
                 s['结果'] = result
-            except SystemExit as e:
-                hit = re.search(r'^(?:\w*Error): (.*)$', str(e), re.M)
-                raise UserError(from_engine(hit.group(1)) if hit else T('重跑失败')) from None
         return result
 
 
@@ -681,3 +727,14 @@ class _Step:
         if error is not None:
             self.row['失败'] = error.args[0] if isinstance(error, UserError) and error.args else str(error)
         return False
+
+
+def sweep():
+    """清掉以前意外退出时留在系统临时文件夹里的分析（里面有牌谱原文）。名字里有编号的看那个程序还在不在；更早的版本没有编号，超过一天的就清"""
+    for f in Path(tempfile.gettempdir()).glob('nazekiru-*'):
+        try:
+            hit = re.match(r'nazekiru-(\d+)-', f.name)
+            if f.is_dir() and (not local.alive(int(hit[1])) if hit else time.time() - f.stat().st_mtime > 86400):
+                shutil.rmtree(f, ignore_errors=True)
+        except OSError:
+            pass

@@ -61,7 +61,17 @@ def _keep(a):
 def _add(a):
     _keep(a)
     _focus(a)
+    _spare()
     return a.overview()
+
+
+def _spare():
+    """设置里没选、正在看的这份也不用的 AI，从内存里放掉（大的有一两 GB）。正在推理就算了，下次再说"""
+    if service._lock.acquire(blocking=False):
+        try:
+            models.trim([e for a in list(analyses.values()) for e in a.unload()])
+        finally:
+            service._lock.release()
 
 
 def _forget(ids):
@@ -96,6 +106,7 @@ def _save_ais(q):
         models.save(q.get('selected'), q.get('bot'))
     except ValueError:
         raise UserError(T('请求格式不对')) from None
+    _spare()
     return _ais()
 
 
@@ -151,8 +162,7 @@ def _demo():
 
 def _trace(id_):
     """最外层的键保持内部写法，界面要靠它判断怎么显示；里面的键和文字都翻译好"""
-    rows = [dict(x) for x in _analysis(id_).trace]     # 后台可能正在往里写，先复制一份
-    return [{k: i18n.render(v, i18n.lang(), keys=True) for k, v in x.items()} for x in rows]
+    return [{k: i18n.render(v, i18n.lang(), keys=True) for k, v in x.items()} for x in service.frozen(_analysis(id_).trace)]
 
 
 GET = [
@@ -180,6 +190,7 @@ POST = [
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
     (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'))),
+    (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/retry', lambda q, i, r, e: _analysis(i).retry(int(r), int(e))),
     (r'/api/analyses/(\w+)/redo', lambda q, i: _redo(i, q.get('remember'))),
     (r'/api/jobs/(\w+)/cancel', lambda q, j: explain.job(j).cancel()),
     (r'/api/ais', lambda q: _save_ais(q)),

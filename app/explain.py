@@ -181,8 +181,8 @@ class Job:
             self.d['factors'] = analysis.compare(round_, event, a, b)
         if self.d['factors'] and self.d['factors'].get('pending'):
             raise UserError(T('这一手的要素表还在计算，算完再提问。'))
-        if self.d['factors'] and self.d['factors'].get('gone'):
-            self.d['factors'] = None                  # 回看时，当时没算完、那个 AI 也不在了
+        if self.d['factors'] and (self.d['factors'].get('gone') or self.d['factors'].get('failed')):
+            self.d['factors'] = None                  # 没有算成；或回看时，当时没算完、那个 AI 也不在了
         if self.d['after_reach']:
             raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
         self.a, self.b = sides(self.d)

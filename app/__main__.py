@@ -73,7 +73,7 @@ def main():
     finally:
         local.retire()
         server.server_close()
-        for a in analyses.values():
+        for a in list(analyses.values()):
             a.close()
 
 
@@ -129,7 +129,8 @@ def tell(text, box=False):
 
 
 def warm_up():
-    """先在后台加载推理部分，导入牌谱时就不用等"""
+    """先在后台加载推理部分，导入牌谱时就不用等。顺便清掉以前意外退出时留下的临时文件"""
+    service.sweep()
     try:
         service.load()                     # 缺权重时也先加载，CPU 不支持之类的问题能早点说
         service.engine()

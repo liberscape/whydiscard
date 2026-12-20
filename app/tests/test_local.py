@@ -8,11 +8,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 from app import __main__ as start
-from app import local, server, service, window
+from app import components, local, server, service, window
 from app.server import make_server
 from app.tests.test_app import _home
 
@@ -133,6 +134,69 @@ class 端口(临时目录):
         p.communicate(b'\n')
         self.assertFalse(local.alive(p.pid))                                           # 已经结束：记号是上次意外退出留下的
         self.assertIsNone(local.running())
+
+
+class 组件(临时目录):
+    """换 PyTorch 运行环境的版本：失败了，原来能用的还在"""
+    def setUp(self):
+        super().setUp()
+        self.c = components.root() / 'riichilm'
+        self.put(self.c, 'cpu')
+        p = mock.patch.object(components, '_uv', return_value='uv')
+        p.start()
+        self.addCleanup(p.stop)
+        components.JOB.clear()
+        components.JOB.update(log=[], done=True)
+
+    def put(self, at, variant):
+        for d in ('venv/Scripts', 'src/mahjong'):
+            (at / d).mkdir(parents=True, exist_ok=True)
+        (at / 'venv' / 'Scripts' / 'python.exe').write_text(variant)
+        (at / 'component.json').write_text(json.dumps({'variant': variant, 'commit': 'x'}))
+
+    def install(self, run):
+        with mock.patch.object(components, '_run', run), mock.patch.object(components, '_riichilm_src', lambda d: self.put(d, 'new')):
+            components._install_riichilm('cu130')
+
+    def test_失败时原来的还能用(self):
+        def broken(cmd, *a, **k):
+            if 'pip' in cmd:
+                raise RuntimeError('断网')
+        with self.assertRaises(RuntimeError):
+            self.install(broken)
+        self.assertEqual(components.riichilm()['variant'], 'cpu')
+
+    def test_装好才换上去(self):
+        self.install(lambda cmd, *a, **k: None)
+        self.assertEqual(components.riichilm()['variant'], 'cu130')
+        self.assertEqual([x.name for x in components.root().iterdir()], ['riichilm'])
+
+    @unittest.skipUnless(os.name == 'nt', '只有 Windows 会因为文件被占用而换不了')
+    def test_旧的正被占用时说清楚_不弄坏(self):
+        with open(self.c / 'venv' / 'busy.dll', 'wb'), mock.patch.object(components.time, 'sleep'):
+            with self.assertRaises(RuntimeError) as e:
+                self.install(lambda cmd, *a, **k: None)
+            self.assertIn('占用', str(e.exception))
+            self.assertEqual(components.riichilm()['variant'], 'cpu')
+            with self.assertRaises(RuntimeError):
+                components.remove('riichilm')
+        components.remove('riichilm')
+        self.assertFalse(self.c.exists())
+
+
+class 临时文件(unittest.TestCase):
+    def test_清掉上次意外退出留下的(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, 'gettempdir', return_value=tmp):
+            old = time.time() - 3 * 86400
+            names = {'nazekiru-999999999-abc': False, f'nazekiru-{os.getpid()}-abc': True, 'nazekiru-a1b2c3d4': False, 'nazekiru-00000000': True, '别的': True}
+            for n in names:
+                os.mkdir(os.path.join(tmp, n))
+                with open(os.path.join(tmp, n, 'record.json'), 'w') as h:
+                    h.write('{}')
+            for n in ('nazekiru-a1b2c3d4', '别的'):                                 # 以前的版本留下的没有编号，看时间
+                os.utime(os.path.join(tmp, n), (old, old))
+            service.sweep()
+            self.assertEqual({n: os.path.exists(os.path.join(tmp, n)) for n in names}, names)
 
 
 if __name__ == '__main__':

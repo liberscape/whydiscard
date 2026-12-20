@@ -224,7 +224,7 @@ function review(o, at) {
 
 // ---------- 后台的要素表 ----------
 // 较慢的 AI（如 Miai）的要素表在后台一手一手算，算好一手，界面就更新那一手
-const sigOf = d => !d?.factors ? '' : d.factors.pending ? 'pending' : d.factors.gone ? 'gone' : d.factors.by ? d.factors.by.map(x => x.state).join() : 'ready';
+const sigOf = d => !d?.factors ? '' : ['pending', 'gone', 'failed'].find(k => d.factors[k]) || (d.factors.by ? d.factors.by.map(x => x.state).join() : 'ready');
 const sigNow = x => x.ais[0] === 'none' ? '' : x.ais[0] !== 'ready' ? x.ais[0] : x.ais.length > 1 ? x.ais.join() : 'ready';
 function pollFactors() {
   const id = S.analysis.id;
@@ -891,6 +891,15 @@ function bindPair(d) {
   el.querySelectorAll('[data-choose]').forEach(b => b.onclick = () => setSide(d, S.picking.side, b.dataset.choose));
   if ($('pair-reset')) $('pair-reset').onclick = () => { delete S.cmp[keyOf(d)]; S.picking = null; renderDetail(); };
   if ($('take-apart')) $('take-apart').onclick = () => { const [[b], [a]] = pairNow(d); S.cmp[keyOf(d)] = { a, b }; S.picking = null; renderDetail(); };
+  if ($('retry')) $('retry').onclick = async () => {
+    $('retry').disabled = true;
+    try { await api(`analyses/${S.analysis.id}/hands/${d.round}/${d.event}/retry`, {}); } catch (e) { $('retry').insertAdjacentHTML('afterend', notice(e.message)); return; }
+    const c = cmpOf(d);
+    if (c) { delete c.f; renderDetail(); }
+    d.stale = true;
+    render();
+    pollFactors();
+  };
   follow(d);
 }
 
@@ -911,12 +920,13 @@ const NOTHING = () => T('这一手没有能单独剥离的要素（没有人立�
 function factorCard(d) {
   const c = cmpOf(d), f = factorsOf(d);
   if (!f && !c && (!set.compare || choices(d).length < 2)) return '';
-  const pending = t => `<p class="pending"><i></i>${t}</p>`, ai = { ai: esc(AIS()[0].name) };
+  const pending = t => `<p class="pending"><i></i>${t}</p>`, ai = { ai: esc(AIS()[0].name) }, again = `<p><button class="ghost outlined" id="retry">${T('再算一次')}</button></p>`;
   const body = c?.error ? notice(c.error)
     : !f ? c ? pending(T('正在拆解这两个选择')) : `<p class="lead">${T('看看立直、点数、亲家、宝牌这些要素，在这两个选择之间各起了多大作用。')}</p><button class="ghost outlined" id="take-apart">${T('拆解这两个选择')}</button>`
     : f.pending ? pending(T('{ai} 的要素表正在计算，这一手已排到最前。', ai))
     : f.gone ? `<p class="note">${T('这一手的要素表当时没有算完，现在又找不到那个 AI（{ai}），所以没有结果。', ai)}</p>`
-    : (f.by ? factorMulti(d, f) : factorOne(d, f)) + coldNote(d, f) + pairFacts(d, f);
+    : f.failed ? `<p class="note">${T('这一手的要素表没有算成，原因在“查看过程”里。别的手不受影响。')}</p>${again}`
+    : (f.by ? factorMulti(d, f) : factorOne(d, f)) + (f.by?.some(x => x.state === 'failed') ? again : '') + coldNote(d, f) + pairFacts(d, f);
   const share = set.share !== false, seg = f?.by && f.items.length ? `<span class="seg" role="group"><button data-share="1" aria-pressed="${share}">${T('占比')}</button><button data-share="0" aria-pressed="${!share}">${T('数值')}</button></span>` : '';
   return `<div class="card" data-card="factor"><h3>${T('各项要素起了多大作用')}${seg}</h3>${pairRow(d)}${body}</div>`;
 }
@@ -966,6 +976,7 @@ function factorMulti(d, f) {
     const name = `${dot(k)}<b>${esc(AIS()[k].short)}</b>`;
     if (x.state === 'pending') return `<span>${name}<span class="pending"><i></i>${T('还在计算')}</span></span>`;
     if (x.state === 'gone') return `<span>${name}${T('当时没有算完，现在又找不到这个 AI。')}</span>`;
+    if (x.state === 'failed') return `<span>${name}${T('没有算成，原因在“查看过程”里')}${T('。')}</span>`;
     if (x.state === 'none') return `<span>${name}${T('剥离要素后，它已经不能做要比较的动作，没有这张表。')}</span>`;
     const top = Object.entries(x.items).filter(([, v]) => Math.abs(v) >= f.clear).sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
     const lean = Math.abs(x.total) < f.clear ? T('两边很接近') : T('偏向<b>{side}</b>', { side: x.total > 0 ? A : B });
