@@ -229,7 +229,8 @@ def _riichilm_src(dest):
 def _install_riichilm(variant):
     v = VARIANTS[variant]
     need = v['disk'] * 1.3 * 2**30
-    free = shutil.disk_usage(local.home()).free
+    root().mkdir(parents=True, exist_ok=True)     # 数据文件夹可能还没有，没有就量不了剩余空间
+    free = shutil.disk_usage(root()).free
     if free < need:
         raise RuntimeError(T('磁盘空间不够：需要约 {a} GB，{p} 所在的盘只剩 {b} GB', a=round(need / 2**30, 1), p=str(local.home()), b=round(free / 2**30, 1)))
     uv = _uv()

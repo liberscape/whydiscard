@@ -239,6 +239,11 @@ class 组件(临时目录):
         with mock.patch.object(components, '_run', run), mock.patch.object(components, '_riichilm_src', lambda d: self.put(d, 'new')):
             components._install_riichilm('cu130')
 
+    def test_数据文件夹还不存在时也能装(self):
+        shutil.rmtree(local.home(), ignore_errors=True)
+        with mock.patch.object(components, '_uv', side_effect=RuntimeError('到这一步了')), self.assertRaisesRegex(RuntimeError, '到这一步了'):
+            components._install_riichilm('cpu')
+
     def test_失败时原来的还能用(self):
         def broken(cmd, *a, **k):
             if 'pip' in cmd:
