@@ -238,6 +238,8 @@ python packaging/build.py
 | `experiments/` | 実現可能性の実験のスクリプトと出力 |
 | `docs/` | 技術説明と実験の結論（中国語） |
 
+ご意見や改善への参加については [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
+
 コード内のコメントは中国語です。
 
 ## 開発に AI を使用しています

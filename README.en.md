@@ -238,6 +238,8 @@ python packaging/build.py
 | `experiments/` | Scripts and raw output of the feasibility experiments |
 | `docs/` | Technical notes and experiment report (Chinese) |
 
+To send feedback or help improve the app, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Comments in the code are in Chinese.
 
 ## Made with the help of AI
