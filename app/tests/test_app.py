@@ -552,6 +552,19 @@ class 多个AI(unittest.TestCase):
                 self.assertEqual(x['prefers'], 'a' if x['best'] in f['a'] else 'b' if x['best'] in f['b'] else 'other')
             self.assertAlmostEqual(f['by'][0]['total'], f['total'], places=9)
 
+    def test_东风战要告诉能懂的AI(self):
+        """Miai 的输入里有“东风战”这一项，要传给它；别的 AI 只能当成半庄，界面和 LLM 都要知道"""
+        j = json.loads(read(service.DEMO))
+        text = json.dumps({**j, 'mode': 1, 'rounds': j['rounds'][:1]})
+        knows = {**self.other, 'kind': 'miai', 'engine': _Other(models.engine(models.chosen()[0]), 'miai')}
+        for ais, east, blind in (([knows], [True], False), ([models.chosen()[0], knows], [False, True], True)):
+            a = Analysis(text, 2, ais)
+            self.addCleanup(a.close)
+            o = a.overview()
+            self.assertTrue(o['east'])
+            self.assertEqual([x['east'] for x in o['ais']], east)
+            self.assertEqual(a.detail(o['hands'][0]['round'], o['hands'][0]['event'])['east'], blind)         # 看的是主 AI
+
     def test_主AI慢时要素表在后台算(self):
         slow = {**self.other, 'kind': 'miai', 'engine': _Other(models.engine(models.chosen()[0]), 'miai')}
         a = Analysis(read(service.DEMO), 2, [slow])
@@ -717,6 +730,26 @@ class 真实的其他AI(unittest.TestCase):
                 continue                                  # 还没装运行环境
             self.assertIsNone(e['problem'], e['file'])
             self.assertTrue(e['known'], e['file'])
+
+    def test_Miai_知道东风战(self):
+        """把南 4 局改写成东 4 局：当成半庄，还有整个南场，判断会变很多；告诉它是东风战，就和原来差不多"""
+        import numpy as np
+        e = next((e for e in self.entries if e['kind'] == 'miai' and not e['problem']), None)
+        if not e:
+            self.skipTest('没有下载 Miai')
+        a = Analysis(read(service.DEMO), 2)
+        self.addCleanup(a.close)
+        r = len(a.P['rounds']) - 1
+        points, P = [k for k in a.decisions if k[0] == r], json.loads(json.dumps(a.P))
+        next(x for x in P['rounds'][r]['ev'] if x['type'] == 'start_kyoku')['bakaze'] = 'E'
+        with _home(self.home):
+            half, east = models.engine(e), models.engine({**e, 'east': True})
+            self.addCleanup(models.forget, 'miai')
+            self.assertIsNot(half, east)
+            Q = [x.logits_at(p, points) for x, p in ((half, a.P), (half, P), (east, P))]
+        p = [np.exp(q - q.max(1, keepdims=True)) for q in Q]
+        p = [x / x.sum(1, keepdims=True) for x in p]
+        self.assertLess(abs(p[2] - p[0]).sum(), abs(p[1] - p[0]).sum() / 2)
 
     def test_合法动作一致(self):
         import json as j

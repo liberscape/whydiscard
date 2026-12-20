@@ -875,11 +875,8 @@
  "“单独去掉时明显”的说明": ["Note on factors that are clear only when removed alone", "「単独で除くと明確」の説明"],
  "有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明": ["Some factors have no clear average effect but change a lot when removed alone. Explains this below the chart when it happens", "平均でははっきりしないのに、単独で除くと大きく変わる要素があります。その場合に図の下で説明します"],
  "东风战，打完东场就结束；但这些数值来自把它当成半庄的 AI": ["east-only game (ends after the East round), but these numbers come from an AI that assumes an east-south game", "東風戦（東場で終わり）。ただし、これらの数値は半荘とみなす AI によるもの"],
- "东风战：AI 把它当成半庄，越接近终局越不准": ["East-only game: the AI assumes an east-south game, so it gets less reliable near the end", "東風戦：AI は半荘とみなすため、終局に近いほど不正確です"],
- "这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。": ["This is an east-only game. The AIs assume an east-south game with the South round still to come, so they underrate scores and placement, most of all in East 3 and East 4. In our test with east-south logs, treating South 4 as East 4 changed the top choice in about one decision out of six.", "これは東風戦です。麻雀 AI は半荘とみなし、まだ南場があると考えるため、点数や終局の影響を小さく見積もります。東3局・東4局で特に目立ちます。半荘の牌譜で試したところ、南4局を東4局として扱うと、およそ6回に1回は第一候補が変わりました。"],
  "东风战": ["East-only games", "東風戦"],
  "东风战的提醒": ["Note for east-only games", "東風戦の注意書き"],
- "AI 把对局当成半庄，分析东风战时说明哪里不准": ["The AI assumes an east-south game. When reviewing an east-only game, says where it is unreliable", "AI は半荘とみなします。東風戦を検討するとき、どこが不正確かを表示します"],
  "对局": ["Game", "対局"],
  "没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比": ["Adds a card on the right for decisions that were not broken down automatically too: pick two sides, then break them down. When off, only the automatically analyzed ones can be compared", "自動で分解されない局面にも、右側にカードを表示します。二つの選択を選んでから分解します。オフにすると、自動で分解された局面だけ比べられます"],
  "先看这几手": ["Start with these", "まずはこの局面から"],
@@ -951,5 +948,9 @@
  "会发给服务商的只有：这一手的局面和数值，以及你写的话，不含昵称。token 费用由服务商向你收取。": ["Only this position, its numbers and what you write are sent to the provider, never player names. The provider bills you for tokens.", "提供元に送られるのは、この一手の局面と数値、あなたが書いた文だけで、名前は含みません。トークン料金は提供元からあなたに請求されます。"],
  "key 加密后存在 {file}，只有这台电脑上你的 Windows 账号能解开。": ["The key is stored encrypted in {file}. Only your Windows account on this computer can decrypt it.", "key は暗号化して {file} に保存され、この PC のあなたの Windows アカウントでしか復号できません。"],
  "key 以明文存在 {file}，不要把这个文件发给别人。": ["The key is stored unencrypted in {file}. Do not share that file.", "key は {file} に平文で保存されます。このファイルを人に渡さないでください。"],
- "以前存的 key 解不开（换了电脑或 Windows 账号就会这样），请重新填一次。": ["The saved key could not be decrypted (this happens after switching computers or Windows accounts). Please enter it again.", "保存済みの key を復号できません（PC や Windows アカウントを変えるとこうなります）。もう一度入力してください。"]
+ "以前存的 key 解不开（换了电脑或 Windows 账号就会这样），请重新填一次。": ["The saved key could not be decrypted (this happens after switching computers or Windows accounts). Please enter it again.", "保存済みの key を復号できません（PC や Windows アカウントを変えるとこうなります）。もう一度入力してください。"],
+ "东风战：{ai} 把它当成半庄，越接近终局越不准": ["East-only game: {ai} assumes an east-south game, so the numbers get less reliable near the end", "東風戦：{ai} は半荘とみなすため、終局に近いほど不正確です"],
+ "这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。": ["This is an east-only game. {ai} assumes an east-south game with the South round still to come, so scores and placement are underrated, most of all in East 3 and East 4. In a test with east-south logs, making Mortal 298k treat South 4 as East 4 changed its top choice in about one decision out of six.", "これは東風戦です。{ai} は半荘とみなし、まだ南場があると考えるため、点数や終局の影響を小さく見積もります。東3局・東4局で特に目立ちます。半荘の牌譜で試したところ、Mortal 298k に南4局を東4局として扱わせると、およそ6回に1回は第一候補が変わりました。"],
+ "这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。": ["This is an east-only game, and the AI knows it. \"Endgame timing\" is not broken out on its own, though. Its effect is part of \"Position itself\".", "これは東風戦で、AI にも伝わっています。ただし「終局の近さ」は個別に分けられず、その影響は「局面そのもの」に含まれます。"],
+ "除了 Miai，AI 都把对局当成半庄。分析东风战时说明哪里不准": ["Every AI except Miai assumes an east-south game. When reviewing an east-only game, says where it is unreliable", "Miai 以外の AI は半荘とみなします。東風戦を検討するとき、どこが不正確かを表示します"]
 }

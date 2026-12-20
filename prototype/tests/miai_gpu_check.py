@@ -1,7 +1,8 @@
 """核对显卡版 Miai（prototype/miai_gpu/worker.py）和 Mikiri 原生库的结果相同。
 
 用法（在本软件的 Python 里运行，要已装好 PyTorch 组件）：
-  python prototype/tests/miai_gpu_check.py <Mikiri 模型 .safetensors> <libmikiri_c.dll> [cuda|cpu]
+  python prototype/tests/miai_gpu_check.py <Mikiri 模型 .safetensors> <libmikiri_c.dll> [cuda|cpu|auto] [east]
+最后写 east 就两边都按东风战算。
 在示例牌谱的每一局、每个能选的时点，比较两边 46 个动作的 logit：要求合法动作相同、首选相同、logit 最大差 < 0.02（实测约 0.011：原生在 BF16 舍入的边界上和 FP32 加法顺序不同，logit 本身在 ±10～30 的量级）。
 """
 import json
@@ -22,6 +23,7 @@ import mortal_net  # noqa: E402
 
 model, dll = sys.argv[1], sys.argv[2]
 device = sys.argv[3] if len(sys.argv) > 3 else 'auto'
+east = 'east' in sys.argv[4:]
 a = Analysis(open(service.DEMO, encoding='utf-8').read(), 2)
 try:
     a.wait(600)
@@ -32,10 +34,10 @@ try:
         for i, e in enumerate(rd['ev'][1:], 1):
             if s.update(json.dumps(e)).can_act and s.encode_obs(4, False)[1].sum() > 1:
                 pts.append((r, i))
-    cpu = miai.Miai(model, dll, 'B')
+    cpu = miai.Miai(model, dll, 'B', east=east)
     t = time.time(); A = cpu.logits_at(P, pts); tc = time.time() - t
     c = components.riichilm()
-    w = subprocess.Popen([c['python'], '-I', os.path.join(ROOT, 'prototype', 'miai_gpu', 'worker.py'), '--dll', dll, '--model', model, '--bot', 'B', '--device', device],
+    w = subprocess.Popen([c['python'], '-I', os.path.join(ROOT, 'prototype', 'miai_gpu', 'worker.py'), '--dll', dll, '--model', model, '--bot', 'B', '--device', device] + ['--east'] * east,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8')
     info = json.loads(w.stdout.readline())
     want = {}

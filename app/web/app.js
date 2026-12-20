@@ -260,7 +260,8 @@ function showWorking() {
   if (!el) return;
   if (S.analysis?.factors_left) el.textContent = workingText(); else el.remove();
 }
-const foot = () => `<div class="foot"><span class="quiet">${multi() ? T('数值反映这几个 AI 的偏好，不是标准答案') : T('数值反映 {ai} 的偏好，不是标准答案', { ai: esc(AIS()[0]?.name || 'Mortal') })}${S.analysis?.east && set.east ? `<br>${T('东风战：AI 把它当成半庄，越接近终局越不准')}` : ''}${S.analysis?.factors_left ? `<br><span id="working">${esc(workingText())}</span>` : ''}</span><button class="link quiet" id="trace">${T('查看过程')}</button></div>`;
+const eastBlind = () => S.analysis?.east && set.east ? AIS().filter(x => !x.east).map(x => x.short).join(T('、')) : '';     // 把东风战当成半庄的 AI
+const foot = () => `<div class="foot"><span class="quiet">${multi() ? T('数值反映这几个 AI 的偏好，不是标准答案') : T('数值反映 {ai} 的偏好，不是标准答案', { ai: esc(AIS()[0]?.name || 'Mortal') })}${eastBlind() ? `<br>${T('东风战：{ai} 把它当成半庄，越接近终局越不准', { ai: esc(eastBlind()) })}` : ''}${S.analysis?.factors_left ? `<br><span id="working">${esc(workingText())}</span>` : ''}</span><button class="link quiet" id="trace">${T('查看过程')}</button></div>`;
 
 function loadRound(r) {
   if (!S.analysis || r < 0 || r >= S.analysis.rounds.length) return Promise.resolve(null);
@@ -736,7 +737,7 @@ function renderIdle(rd, step) {
   const jumpBtn = k => { const n = S.decs.filter(KINDS[k].test).length; return `<button class="ghost" data-kind="${k}" ${n ? '' : 'disabled'}>${KINDS[k].name()} <span class="num">${n}</span></button>`; };
   const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3>${yakuList(rd.end)}<table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table></div>` : '';
-  const east = o.east && set.east ? `<p class="hint">${T('这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。')}</p>` : '';
+  const east = o.east && set.east ? `<p class="hint">${eastBlind() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
   $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
@@ -1183,7 +1184,7 @@ const TABS = {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
       <h3>${T('打开牌谱时')}</h3>${check('top', T('列出先看哪几手'), T('停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去'))}
       <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
-      <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('AI 把对局当成半庄，分析东风战时说明哪里不准'))}
+      <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('除了 Miai，AI 都把对局当成半庄。分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
   }],
   layout: [() => T('界面布局'), layoutPane],

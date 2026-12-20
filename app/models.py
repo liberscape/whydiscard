@@ -379,7 +379,7 @@ def engine(entry):
     with _lock:
         bot = entry.get('bot') or settings()['bot']       # 回看以前的分析时用当时的顺位设定
         gpu = _torch_gpu() if entry['kind'] == 'miai' else None
-        key = (entry['sha256'], entry['file'], bot if entry['kind'] == 'miai' else None, bool(gpu))
+        key = (entry['sha256'], entry['file'], (bot, bool(entry.get('east'))) if entry['kind'] == 'miai' else None, bool(gpu))
         if key not in _engines:
             if entry['kind'] == 'mortal':
                 import mortal_net
@@ -397,7 +397,7 @@ def engine(entry):
                 _engines[key] = akochan.Akochan(entry['file'])
             else:
                 import miai
-                _engines[key] = miai.Miai(entry['file'], entry['dll'], bot, gpu)
+                _engines[key] = miai.Miai(entry['file'], entry['dll'], bot, gpu, entry.get('east'))
         return _engines[key]
 
 

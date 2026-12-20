@@ -136,7 +136,8 @@ class Miai:
     """一份 Miai 权重 + Mikiri 引擎。logits 是倾向的对数（相差一个常数），倾向 = softmax(logits)"""
     kind = 'miai'
 
-    def __init__(self, path, dll, bot='B', gpu=None):
+    def __init__(self, path, dll, bot='B', gpu=None, east=False):
+        """east：这一场是东风战。Miai 的输入里有这一项，别的 AI 没有"""
         info = header(path)
         if not info:
             raise WeightError('不是 Mikiri 格式的模型')
@@ -146,11 +147,11 @@ class Miai:
         self.lib = Library.get(dll)
         if bot not in self.lib.bots(4):
             raise WeightError('Mikiri 没有名为 {bot} 的顺位设定', bot=bot)
-        self.bot = bot
+        self.bot, self.east = bot, bool(east)
         self.model = self.lib.lib.mikiri_model_load_file(os.path.abspath(path).encode('utf-8'))
         if not self.model:
             raise WeightError('Mikiri 读不了这个模型：{e}', e=self.lib.error())
-        self.gpu = _Gpu(gpu['python'], dll, path, bot) if gpu else None
+        self.gpu = _Gpu(gpu['python'], dll, path, bot, self.east) if gpu else None
         self.fallback = None                     # 显卡那边出错退回 CPU 时的原因（给过程记录看）
 
     def close(self):
@@ -162,7 +163,7 @@ class Miai:
 
     # ---------- 一局 ----------
     def _session(self, seat):
-        s = self.lib.lib.mikiri_session_create_v2(self.model, seat, 0, self.bot.encode(), TOP_K)
+        s = self.lib.lib.mikiri_session_create_v2(self.model, seat, int(self.east), self.bot.encode(), TOP_K)
         if not s:
             raise EngineError('Mikiri 开不了会话：{e}', e=self.lib.error())
         return s
@@ -273,8 +274,8 @@ class _Gpu:
     """显卡版 Miai 的工作进程（在 PyTorch 组件的 Python 里运行 prototype/miai_gpu/worker.py）"""
     WORKER = os.path.join(os.path.dirname(HERE), 'miai_gpu', 'worker.py')
 
-    def __init__(self, python, dll, model, bot):
-        self.cmd = [python, '-I', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot]
+    def __init__(self, python, dll, model, bot, east=False):
+        self.cmd = [python, '-I', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot] + ['--east'] * bool(east)
         self.p, self.info = None, {}
         self._lock = threading.Lock()
 

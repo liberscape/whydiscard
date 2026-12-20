@@ -73,11 +73,11 @@ class Projector:
         e = self.lib.mikiri_last_error()
         return e.decode('utf-8', 'replace') if e else '?'
 
-    def frames(self, seat, bot, events):
+    def frames(self, seat, bot, events, east=False):
         """返回 (cells [帧, keys, slots], masks [帧, actions], 每帧的 [(动作编号, mjai)], 每个事件对应的帧号或 None)"""
         import numpy as np
         shape = (ctypes.c_int32 * 3)()
-        p = self.lib.mikiri_projector_create_v2(4, seat, 0, bot.encode(), shape)
+        p = self.lib.mikiri_projector_create_v2(4, seat, int(east), bot.encode(), shape)
         if not p:
             raise RuntimeError(self.error())
         try:
@@ -198,14 +198,14 @@ def rot(x, cos, sin):
 
 
 class Engine:
-    def __init__(self, dll, model, bot, device):
+    def __init__(self, dll, model, bot, device, east=False):
         import torch
         torch.backends.cuda.matmul.allow_tf32 = False          # 和原生库一样用 FP32 累加，不用 TF32
         torch.backends.cudnn.allow_tf32 = False
         self.torch = torch
         self.proj = Projector(dll)
         self.net = Net(model, device)
-        self.bot = bot
+        self.bot, self.east = bot, east
         import os
         self.threads = int(os.environ.get('MIAI_THREADS') or max(1, min(8, (os.cpu_count() or 2) - 1)))
         self.seconds = {}
@@ -223,7 +223,7 @@ class Engine:
 
         def one(it):
             try:
-                return self.proj.frames(it['seat'], self.bot, it['ev'])
+                return self.proj.frames(it['seat'], self.bot, it['ev'], self.east)
             except Exception as e:
                 return e
         prep = list(self.pool.map(one, items))                   # 编码在原生库里，各局面互不相干，多线程并行
@@ -267,12 +267,13 @@ def main():
     ap.add_argument('--dll', required=True)
     ap.add_argument('--model', required=True)
     ap.add_argument('--bot', default='B')
+    ap.add_argument('--east', action='store_true')         # 东风战
     ap.add_argument('--device', default='auto')
     A = ap.parse_args()
     import torch
     want = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'cpu')
     device = 'cuda:0' if want == 'cuda' else 'cpu'
-    eng = Engine(A.dll, A.model, A.bot, device)
+    eng = Engine(A.dll, A.model, A.bot, device, A.east)
     print(json.dumps({'ready': True, 'device': device, 'gpu': torch.cuda.get_device_name(0) if device != 'cpu' else None}), flush=True)
     for line in sys.stdin:
         if not line.strip():
