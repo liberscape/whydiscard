@@ -153,7 +153,7 @@ Download `WhyDiscard-<version>-setup.exe` from the [Releases page](https://githu
 
 <img src="docs/images/guide-en.png" width="720" alt="Instructions shown the first time the app is opened">
 
-The weights are the file that holds a trained AI. Other people trained and published them, so they are not included here and you need to download them once (125 MB). The first time you open the app, it shows the download link and the steps. Drop the file into the window, and the app checks that it matches the published file.
+The weights are the file that holds a trained AI. Other people trained and published them, so they are not included here and you need to download them once (125 MB). The first time you open the app, it shows the download link and the steps. Drop the file into the window, and the app checks that it matches the published file. The download page is on Hugging Face, which can only be reached through a proxy in some regions, such as mainland China.
 
 ### 3. Open the sample or import your own game
 
