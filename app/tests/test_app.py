@@ -14,7 +14,7 @@ from unittest import mock
 
 REAL_MODELS = os.path.join(os.path.expanduser('~'), '.nazekiru', 'models')     # 使用者自己下载的 AI（有才测）
 
-from app import models, service, window
+from app import explain, models, service, window
 from app.server import analyses, make_server
 from app.service import Analysis, UserError
 
@@ -109,6 +109,22 @@ class 示例牌谱(unittest.TestCase):
         for bad in ((['9m9'], f['b']), (f['a'], f['a']), ([], f['b'])):
             with self.assertRaises(UserError):
                 self.a.whatif(r, e, *bad, [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
+
+    def test_认得出东风战(self):
+        """脚本记了对局类型就用它；没记的从最后一局推断，拿不准的不说"""
+        self.assertFalse(self.a.overview()['east'])                                  # 示例是半庄
+        j, a = json.loads(read(service.DEMO)), self.a
+
+        def east(last, scores, **more):
+            b = object.__new__(Analysis)
+            b.R, b.record = [{'round': last, 'end': {'scores': scores}}], lambda: json.dumps({**j, **more})
+            return b.east
+        ok, low = [31000, 29000, 20000, 20000], [28000, 27000, 24000, 21000]
+        self.assertEqual([east('东4局', ok), east('东4局', low), east('南2局', ok), east('南4局', ok)], [True, True, True, False])
+        self.assertEqual([east('东4局', [-100, 50100, 25000, 25000]), east('南2局', low), east('东2局', ok)], [False, False, False])      # 被飞；没到 30000；中途断的
+        self.assertEqual([east('东4局', ok, mode=2), east('南2局', [-100, 50100, 25000, 25000], mode=1)], [False, True])
+        facts = explain.build_facts({**a.detail(*next(iter(a.factors))), 'east': True}, False)
+        self.assertIn('东风战', facts['局面']['对局'])
 
     def test_坏文件给出中文提示(self):
         for text in ('', 'abc', '[]', '{}', '{"format":"majsoul-compact-1","rounds":[]}'):

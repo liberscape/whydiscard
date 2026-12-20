@@ -5,6 +5,7 @@
 每一步都记进 trace（过程记录），界面的“查看过程”直接显示它，以后 LLM 的调用也记在同一处。
 """
 import contextlib
+import functools
 import importlib
 import json
 import math
@@ -522,7 +523,7 @@ class Analysis:
         rounds = [{'name': x['name'], 'steps': len(x['steps']) + 1, 'start': x['start'][0], 'end': x['end']['scores'][0], 'delta': x['end']['delta'][0],
                    'type': x['end']['type'], 'win': [w['who'] for w in x['end'].get('win', [])], 'tsumo': any(w['tsumo'] for w in x['end'].get('win', [])),
                    'dealin': x['end'].get('dealin')} for x in self.R]
-        return {'id': self.id, 'seat': self.seat, 'time': self.made, 'hands': hands, 'rounds': rounds,
+        return {'id': self.id, 'seat': self.seat, 'time': self.made, 'hands': hands, 'rounds': rounds, 'east': self.east,
                 'same': sum(h['same'] for h in hands), 'total': len(hands),
                 'thresholds': {'best': MISTAKE_BEST, 'actual': MISTAKE_ACTUAL},
                 'ais': [{'name': n, 'short': e['name'], 'kind': e['kind'], 'id': e['id']} for n, e in zip(self.names, self.ais)],
@@ -542,6 +543,17 @@ class Analysis:
     def turn(self, round_, event):
         r = self.P['rounds'][round_]
         return 1 + sum(e['type'] == 'dahai' and e['actor'] == r['id'] for e in r['ev'][:event + 1])
+
+    @functools.cached_property
+    def east(self):
+        """是不是东风战。日麻 AI 都把对局当成半庄，接近终局的几局判断会有偏差，界面要提醒。
+
+        脚本 0.4.0 起会记下对局类型；以前存的从最后一局推断：东 4 局就结束、或南 1～3 局有人到 30000 点就结束，又没有人被飞。拿不准的不说"""
+        mode = json.loads(self.record()).get('mode')
+        if mode in (1, 2):
+            return mode == 1
+        last, scores = self.R[-1]['round'], self.R[-1]['end']['scores']
+        return min(scores) >= 0 and (last == '东4局' or last in ('南1局', '南2局', '南3局') and max(scores) >= 30000)
 
     @staticmethod
     def is_mistake(d):
@@ -591,7 +603,7 @@ class Analysis:
             'round': round_, 'event': event, 'name': self.P['rounds'][round_]['name'], 'turn': self.turn(round_, event), 'table': table,
             'actual': self._act(d['actual']), 'best': self._act(d['best']), 'gap': d['gap'],
             'p_actual': d['p_actual'], 'p_best': d['p_best'], 'mistake': self.is_mistake(d),
-            'after_reach': self._after_reach(round_, event), 'riichi': riichi,
+            'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'east': self.east,
             'candidates': candidates, 'factors': self._factor_table(key),
             'answers': list(self.answers.get(key, [])),
             **({'ais': [{'name': n, 'best': None if v is None else self._act(v['best']), 'p_actual': None if v is None else v['p_actual'],

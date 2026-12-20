@@ -12,7 +12,7 @@ const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.r
 const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true,
+  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true, east: true,
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };
@@ -260,7 +260,7 @@ function showWorking() {
   if (!el) return;
   if (S.analysis?.factors_left) el.textContent = workingText(); else el.remove();
 }
-const foot = () => `<div class="foot"><span class="quiet">${multi() ? T('数值反映这几个 AI 的偏好，不是标准答案') : T('数值反映 {ai} 的偏好，不是标准答案', { ai: esc(AIS()[0]?.name || 'Mortal') })}${S.analysis?.factors_left ? `<br><span id="working">${esc(workingText())}</span>` : ''}</span><button class="link quiet" id="trace">${T('查看过程')}</button></div>`;
+const foot = () => `<div class="foot"><span class="quiet">${multi() ? T('数值反映这几个 AI 的偏好，不是标准答案') : T('数值反映 {ai} 的偏好，不是标准答案', { ai: esc(AIS()[0]?.name || 'Mortal') })}${S.analysis?.east && set.east ? `<br>${T('东风战：AI 把它当成半庄，越接近终局越不准')}` : ''}${S.analysis?.factors_left ? `<br><span id="working">${esc(workingText())}</span>` : ''}</span><button class="link quiet" id="trace">${T('查看过程')}</button></div>`;
 
 function loadRound(r) {
   if (!S.analysis || r < 0 || r >= S.analysis.rounds.length) return Promise.resolve(null);
@@ -720,7 +720,8 @@ function renderIdle(rd, step) {
   const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3><table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table>
       <p class="note">${T('役种和番数还看不到：现在的牌谱文件里没有记录。')}</p></div>` : '';
-  $('detail').innerHTML = `${result}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
+  const east = o.east && set.east ? `<p class="hint">${T('这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。')}</p>` : '';
+  $('detail').innerHTML = `${east}${result}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
       <p class="note">${keyHint()} <button class="link quiet" id="to-keys">${T('改快捷键')}</button>${set.resize && innerWidth >= 900 ? ' ' + T('把鼠标移到各部分的边缘或角上可以拖动调整大小，双击边缘恢复。') : ''}</p></div>
@@ -1164,6 +1165,7 @@ const TABS = {
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
       <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('不是攻防难局的手，右边也多一张卡片，选好两边再拆解。关掉后只有攻防难局能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
+      <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('AI 把对局当成半庄，分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
   }],
   layout: [() => T('界面布局'), layoutPane],

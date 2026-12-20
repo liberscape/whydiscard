@@ -876,5 +876,12 @@
  "{name}平均下来不明显，但其余不变、只去掉它，合计会从 {a} 变成 {b}": ["{name} has no clear effect on average, but removing only it moves the total from {a} to {b}", "{name}は平均でははっきりしませんが、ほかはそのままでこれだけを除くと合計が {a} から {b} に変わります"],
  "它起多大作用，要看别的要素在不在。": ["How much it matters depends on whether the other factors are present.", "どれだけ効くかは、ほかの要素の有無によって変わります。"],
  "“单独去掉时明显”的说明": ["Note on factors that are clear only when removed alone", "「単独で除くと明確」の説明"],
- "有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明": ["Some factors have no clear average effect but change a lot when removed alone. Explains this below the chart when it happens", "平均でははっきりしないのに、単独で除くと大きく変わる要素があります。その場合に図の下で説明します"]
+ "有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明": ["Some factors have no clear average effect but change a lot when removed alone. Explains this below the chart when it happens", "平均でははっきりしないのに、単独で除くと大きく変わる要素があります。その場合に図の下で説明します"],
+ "东风战，打完东场就结束；但这些数值来自把它当成半庄的 AI": ["east-only game (ends after the East round), but these numbers come from an AI that assumes an east-south game", "東風戦（東場で終わり）。ただし、これらの数値は半荘とみなす AI によるもの"],
+ "东风战：AI 把它当成半庄，越接近终局越不准": ["East-only game: the AI assumes an east-south game, so it gets less reliable near the end", "東風戦：AI は半荘とみなすため、終局に近いほど不正確です"],
+ "这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。": ["This is an east-only game. The AIs assume an east-south game with the South round still to come, so they underrate scores and placement, most of all in East 3 and East 4. In our test with east-south logs, treating South 4 as East 4 changed the top choice in about one decision out of six.", "これは東風戦です。麻雀 AI は半荘とみなし、まだ南場があると考えるため、点数や終局の影響を小さく見積もります。東3局・東4局で特に目立ちます。半荘の牌譜で試したところ、南4局を東4局として扱うと、およそ6回に1回は第一候補が変わりました。"],
+ "东风战": ["East-only games", "東風戦"],
+ "东风战的提醒": ["Note for east-only games", "東風戦の注意書き"],
+ "AI 把对局当成半庄，分析东风战时说明哪里不准": ["The AI assumes an east-south game. When reviewing an east-only game, says where it is unreliable", "AI は半荘とみなします。東風戦を検討するとき、どこが不正確かを表示します"],
+ "对局": ["Game", "対局"]
 }

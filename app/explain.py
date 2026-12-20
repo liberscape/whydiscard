@@ -126,6 +126,8 @@ def build_facts(d, indexed):
     }
     if d['riichi']:
         facts['危险度说明'] = T('只看现物、筋和字牌枚数：现物是 0，越大越危险，最大是 9')
+    if d.get('east'):
+        facts['局面']['对局'] = T('东风战，打完东场就结束；但这些数值来自把它当成半庄的 AI')
     if f and not f['attack_defense']:
         facts['注意'] = T('两边危险度差不多，不要说成进攻对防守，只说打哪张')
     if indexed:

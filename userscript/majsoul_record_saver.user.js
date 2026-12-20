@@ -3,7 +3,7 @@
 // @name:en      Mahjong Soul game log saver (Unity client)
 // @name:ja      雀魂 牌譜自動保存（Unity 版）
 // @namespace    riichi-factor-review
-// @version      0.3.1
+// @version      0.4.0
 // @description  打开四人牌谱回放时，自动把牌局过程存成 .json。只读取牌谱回复，不发送任何请求，不记录登录信息。
 // @description:en  Saves the game as .json when you open a four-player replay. Only reads the replay response; sends no requests and records no login details.
 // @description:ja  四人打ちの牌譜を開くと、対局内容を .json で自動保存します。牌譜の応答を読むだけで、リクエストは送らず、ログイン情報も記録しません。
@@ -20,7 +20,7 @@
   'use strict';
   const td = new TextDecoder();
   // 提示文字跟随浏览器语言；新增文字要三种一起写
-  const VERSION = '0.3.1';
+  const VERSION = '0.4.0';
   const LANG = (navigator.language || 'zh').slice(0, 2), TEXT = {
     '牌谱保存脚本已启动，打开四人牌谱就会自动保存': ['Game log saver is running. Open a four-player replay to save it', '牌譜保存スクリプトが動作中です。四人打ちの牌譜を開くと自動で保存します'],
     '数据截断': ['the data is cut off', 'データが途中で切れています'],
@@ -57,7 +57,8 @@
   const sub = (f, n) => { const x = f.find(x => x[0] === n && x[1] === 2); return x ? x[2] : null; };
 
   // ---------- 牌局过程 -> 紧凑文本 ----------
-  function rounds(detail) {
+  const spare = f => { try { return f(); } catch (_) { return undefined; } };     // 只用来显示的附加内容：读不出来就不写，不影响保存
+  function rounds(detail, ura) {                                                  // ura：另外记下每一局翻开的里宝牌指示牌
     const w = dec(detail); if (S(w, 1)[0] !== '.lq.GameDetailRecords') throw Error(T('不认识的牌谱格式 {x}', S(w, 1)[0]));
     const gd = dec(sub(w, 2)); const recs = [];
     for (const x of gd) {
@@ -74,7 +75,7 @@
       else if (name === 'DiscardTile') cur.push('D' + I(f, 1) + S(f, 2)[0] + (I(f, 5) ? '_' : '') + (I(f, 3) || I(f, 9) ? '*' : '') + dora(f, 8));
       else if (name === 'ChiPengGang') cur.push('C' + I(f, 1) + ':' + I(f, 2) + ':' + S(f, 3).join('') + ':' + L(f, 4).join(''));
       else if (name === 'AnGangAddGang') cur.push('G' + I(f, 1) + ':' + I(f, 2) + ':' + S(f, 3).join('') + dora(f, 6));
-      else if (name === 'Hule') cur.push('H' + L(f, 3).join(',') + '>' + L(f, 5).join(',') + '=' + f.filter(x => x[0] === 1).map(x => { const h = dec(x[2]); return 's' + I(h, 4) + (I(h, 5) ? 'z' : 'r') + S(h, 3).join(''); }).join('&'));
+      else if (name === 'Hule') { ura[out.length - 1] = spare(() => f.filter(x => x[0] === 1).map(x => S(dec(x[2]), 9).filter(t => /^\d[mpsz]$/.test(t)).join('')).sort((p, q) => q.length - p.length)[0]); cur.push('H' + L(f, 3).join(',') + '>' + L(f, 5).join(',') + '=' + f.filter(x => x[0] === 1).map(x => { const h = dec(x[2]); return 's' + I(h, 4) + (I(h, 5) ? 'z' : 'r') + S(h, 3).join(''); }).join('&')); }
       else if (name === 'LiuJu') cur.push('L' + I(f, 1) + '@' + I(f, 3));
       else if (name === 'NoTile') cur.push('W' + f.filter(x => x[0] === 3).map(x => { const s = dec(x[2]); return L(s, 3).join(','); }).filter(x => x).join('&'));
       else if (name === 'BaBei') throw Error(T('三人麻将暂不支持'));
@@ -90,7 +91,8 @@
     for (const x of head) if (x[0] === 11 && x[1] === 2) { const a = dec(x[2]); names[I(a, 2)] = S(a, 3)[0] || ''; players++; }
     if (players === 3) throw Error(T('三人麻将暂不支持'));
     const result = []; const rs = sub(head, 12); if (rs) for (const x of dec(rs)) if (x[0] === 1 && x[1] === 2) { const a = dec(x[2]); result.push({ seat: I(a, 1), point: I(a, 2) }); }
-    return { format: 'majsoul-compact-1', uuid: S(head, 1)[0] || '', names, result, rounds: rounds(detail) };
+    const ura = [], list = rounds(detail, ura), mode = spare(() => I(dec(sub(dec(sub(head, 5)), 2)), 1));      // 对局类型：1 东风战，2 半庄
+    return { format: 'majsoul-compact-1', uuid: S(head, 1)[0] || '', names, result, ...(mode ? { mode } : {}), ...(ura.some(Boolean) ? { ura: list.map((_, i) => ura[i] || '') } : {}), rounds: list };
   }
 
   // ---------- 保存与提示 ----------
