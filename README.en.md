@@ -26,7 +26,7 @@ A typical explanation would say "you have to balance efficiency and defense". Wh
 | Score situation | **+3.36** | Last place with 6600 points pushes the AI to attack |
 | Toimen's riichi | **−2.04** | Pulls toward folding |
 | Shimocha's riichi | **−2.02** | Pulls toward folding |
-| Endgame timing | +0.21 | Under 0.5: no clear effect |
+| Endgame timing | +0.21 | Under 0.5 on average: no clear effect |
 | **Total** | **+0.45** | The two sides are very close |
 
 Positive numbers favor discarding 3s (push). Negative numbers favor discarding East (fold). The table shows three things:
