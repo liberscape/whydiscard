@@ -11,6 +11,7 @@ from .i18n import T, join, lookup, render
 
 CLEAR = .5
 _SKIP = {'牌河', '手牌', '副露', '刚摸到'}   # 这些字段里的数字是牌，不是数值
+_LLM = '没法检验的部分'                     # 这一项是 LLM 自己写的，不能拿来证明它后面的说法
 _SUIT = {**dict.fromkeys(('m', 'man', '万', '萬', 'マン', 'character', 'characters'), '万'), **dict.fromkeys(('p', 'pin', '饼', '筒', 'ピン', 'dot', 'dots', 'circle', 'circles'), '饼'),
          **dict.fromkeys(('s', 'sou', '索', '条', 'ソー', 'ソウ', 'bamboo', 'bamboos'), '索')}
 _KANJI = '一二三四五六七八九'
@@ -112,11 +113,14 @@ def _match(sign, value, places, known):
     return False
 
 
-def check_text(text, facts, lang='zh'):
-    """返回问题列表，空列表表示通过"""
+def check_text(text, facts, lang='zh', said=''):
+    """返回问题列表，空列表表示通过。said：玩家自己写的话，里面的牌和数字可以复述"""
     lex, round_name = LEX[lang], facts.get('局面', {}).get('局', '')
     known, seen = {CLEAR}, set()
-    for key, v in _walk(facts):
+    for code in LEX:                                       # 玩家写牌的习惯不一定跟着界面语言（47s、4-7索）
+        seen |= tiles(said, code)
+        known |= {n for _, n, _, _ in _numbers(_strip(said, round_name, code))}
+    for key, v in _walk({k: v for k, v in facts.items() if k != _LLM}):
         if isinstance(v, str):
             v = str(v)
             seen |= tiles(v) | tiles(v, lang)
@@ -148,7 +152,7 @@ def _check_factors(text, facts, lang):
     lex, values, weak = LEX[lang], {}, []
     for x in facts.get('要素表', {}).get('各项', []):
         values.setdefault(str(x['要素']), []).extend([x['影响'], x['只去掉它后的合计']])
-        if not x['是否明显']:
+        if not x['是否明显'] and '注意' not in x:          # 有“注意”的：平均不明显，但只去掉它时变化明显，可以说它起了作用
             weak.append(str(x['要素']))
     for x in facts.get('检验结果', []):
         for n in map(str, x.get('剥离', [])):
@@ -185,17 +189,14 @@ def allowed_verdicts(results):
     kinds = [r['对理由'] for r in results if r.get('对理由')]
     if not kinds:
         return ['看不出来']
-    good = kinds.count('符合')
-    if good == len(kinds):
+    if all(k == '符合' for k in kinds):
         return ['支持', '部分支持']
-    if good and '相反' in kinds:
-        return ['部分支持']
-    return ['支持', '部分支持'] if good else ['不支持', '看不出来']
+    return ['部分支持'] if '符合' in kinds else ['不支持', '看不出来']      # 有一条不明显或相反，就不能说理由全都成立
 
 
 def clear_names(facts):
-    """可以被称为“起作用”的要素：影响达到 0.5 的"""
-    out = [x['要素'] for x in facts.get('要素表', {}).get('各项', []) if x['是否明显']]
+    """可以被称为“起作用”的要素：影响达到 0.5 的，包括只去掉它时达到的"""
+    out = [x['要素'] for x in facts.get('要素表', {}).get('各项', []) if x['是否明显'] or '注意' in x]
     for x in facts.get('检验结果', []):
         if x['是否明显']:
             out.append(x['改动'])

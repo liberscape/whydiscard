@@ -89,8 +89,8 @@ WRITE = {
 下面的数值都是程序重跑得到的，正数偏向 A，负数偏向 B。只输出一个 JSON 对象，不要写别的：
 {"结论":"<VERDICTS>","起作用的":["……"],"讲解":"……"}
 程序会逐条检查，不合格会退回：
-- 讲解里的每个数字都必须原样出现在给出的事实里，可以四舍五入到一位小数；不要自己相加、相减或换算。个数请用汉字（两家、三项）。
-- 绝对值小于 0.5 一律说“影响不明显”，不得当作原因。
+- 讲解里的每个数字都必须原样出现在给出的事实里（复述玩家自己说过的数字也可以），可以四舍五入到一位小数；不要自己相加、相减或换算。个数请用汉字（两家、三项）。
+- 绝对值小于 0.5 一律说“影响不明显”，不得当作原因。带“注意”的要素例外：可以说只去掉它时合计变成多少，同时说明它平均下来不明显、要看别的要素在不在。
 - “起作用的”只能从这里选，没有就写空数组：<NAMES>
 - 不写百分之几、几成、几倍，不写胜率、放铳率。数值叫“评分差”或“影响”，它是这个 Mortal 的偏好，不是得点，也不是标准答案。
 - 不要自己算进张、向听、安全牌或待牌，只能引用事实里有的。
@@ -100,8 +100,8 @@ WRITE = {
 All numbers below come from the program's reruns. Positive leans toward A, negative toward B. Output only one JSON object and nothing else:
 {"verdict":"<VERDICTS>","active":["..."],"explanation":"..."}
 The program checks every point and sends it back if it fails:
-- Every number in the explanation must appear in the given facts; you may round to one decimal. Do not add, subtract or convert numbers yourself. Write counts as words (two players, three factors).
-- Anything with an absolute value under 0.5 must be described as having "no clear effect" and must not be given as a reason.
+- Every number in the explanation must appear in the given facts (repeating a number the player wrote is fine); you may round to one decimal. Do not add, subtract or convert numbers yourself. Write counts as words (two players, three factors).
+- Anything with an absolute value under 0.5 must be described as having "no clear effect" and must not be given as a reason. Factors with a "note" are the exception: you may say what the total becomes when only that factor is removed, while making clear that its average effect is small and depends on the other factors.
 - "active" may only contain items from this list; use an empty array if there are none: <NAMES>
 - Do not write percentages of influence, "half", "twice" or similar ratios, win rates or deal-in rates. Call the numbers "rating gap" or "effect". They are this Mortal's preferences, not points and not the right answer.
 - Do not work out ukeire, shanten, safe tiles or waits yourself; only quote what is in the facts.
@@ -111,8 +111,8 @@ The program checks every point and sends it back if it fails:
 以下の数値はすべてプログラムの再計算によるものです。プラスは A 寄り、マイナスは B 寄りです。JSON オブジェクトを一つだけ出力し、ほかには何も書かないでください：
 {"結論":"<VERDICTS>","効いた要素":["……"],"解説":"……"}
 プログラムが一つずつ検査し、通らなければ差し戻します：
-- 解説に書く数値は、すべて与えられた事実にあるものに限ります。小数第一位への四捨五入は構いません。自分で足し引きや換算をしないでください。個数は漢数字で書いてください（二人、三つ）。
-- 絶対値が 0.5 未満のものは必ず「はっきりした影響はない」と書き、理由にしてはいけません。
+- 解説に書く数値は、すべて与えられた事実にあるものに限ります（プレイヤー自身が書いた数値を繰り返すのは構いません）。小数第一位への四捨五入は構いません。自分で足し引きや換算をしないでください。個数は漢数字で書いてください（二人、三つ）。
+- 絶対値が 0.5 未満のものは必ず「はっきりした影響はない」と書き、理由にしてはいけません。「注意」が付いた要素だけは例外で、それだけを除くと合計がいくつになるかを書けます。その場合は、平均では影響が小さく、ほかの要素の有無によって変わることも書いてください。
 - 「効いた要素」は次の中からだけ選び、なければ空の配列にします：<NAMES>
 - 何割、何倍、半分などの比率や、和了率・放銃率は書かないでください。数値は「評価差」または「影響」と呼びます。この Mortal の好みであり、得点でも模範解答でもありません。
 - 受け入れ・向聴数・安全牌・待ちを自分で計算せず、事実にあるものだけを引用してください。

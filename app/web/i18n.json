@@ -871,5 +871,10 @@
  "有文件正被占用，没有删干净：{p}。请重新启动“为何切”再删一次。": ["Some files are in use and could not be deleted: {p}. Please restart WhyDiscard and delete again.", "使用中のファイルがあり、削除しきれませんでした：{p}。「なぜ切る」を再起動して、もう一度削除してください。"],
  "这一手的要素表没有算成，原因在“查看过程”里。别的手不受影响。": ["The factor table for this decision could not be computed. The reason is in \"View process\". Other decisions are not affected.", "この局面の要素表は計算できませんでした。理由は「過程を見る」にあります。ほかの局面には影響しません。"],
  "再算一次": ["Try again", "もう一度計算する"],
- "没有算成，原因在“查看过程”里": ["could not be computed; see \"View process\" for the reason", "計算できませんでした（理由は「過程を見る」）"]
+ "没有算成，原因在“查看过程”里": ["could not be computed; see \"View process\" for the reason", "計算できませんでした（理由は「過程を見る」）"],
+ "平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在": ["small on average, but a clear change when only this is removed: its effect depends on whether the other factors are present", "平均では小さいが、これだけを除くとはっきり変わる：効くかどうかはほかの要素の有無による"],
+ "{name}平均下来不明显，但其余不变、只去掉它，合计会从 {a} 变成 {b}": ["{name} has no clear effect on average, but removing only it moves the total from {a} to {b}", "{name}は平均でははっきりしませんが、ほかはそのままでこれだけを除くと合計が {a} から {b} に変わります"],
+ "它起多大作用，要看别的要素在不在。": ["How much it matters depends on whether the other factors are present.", "どれだけ効くかは、ほかの要素の有無によって変わります。"],
+ "“单独去掉时明显”的说明": ["Note on factors that are clear only when removed alone", "「単独で除くと明確」の説明"],
+ "有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明": ["Some factors have no clear average effect but change a lot when removed alone. Explains this below the chart when it happens", "平均でははっきりしないのに、単独で除くと大きく変わる要素があります。その場合に図の下で説明します"]
 }

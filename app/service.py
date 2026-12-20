@@ -664,7 +664,8 @@ class Analysis:
                 by.append(one)
         return {
             **out, 'base': f['base'], 'total': f['total'], 'noise': f['noise'], 'clear': CLEAR,
-            'items': sorted(({'name': k, 'value': v, 'single': f['single'][k], 'clear': abs(v) >= CLEAR}
+            # solo：各种组合平均下来不明显，但其余不变、只去掉它这一项时变化明显。实测难局里约三成有这种，不说出来就和“只去掉它”的数字自相矛盾
+            'items': sorted(({'name': k, 'value': v, 'single': f['single'][k], 'clear': abs(v) >= CLEAR, **({'solo': True} if abs(v) < CLEAR <= abs(f['single'][k]) else {})}
                              for k, v in f['shapley'].items()), key=lambda x: -abs(x['value'])),
             'combos': [{'removed': [n for t, n in enumerate(names) if s >> t & 1], 'value': v} for s, v in enumerate(f['combos'])],
             **({'by': by} if by else {}),

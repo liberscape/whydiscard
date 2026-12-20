@@ -302,12 +302,29 @@ class 结论检查(unittest.TestCase):
                        ('评分差 −2.5。', '2.5'), ('点数占比最大。', '占比'), ('两项合计 −9.11。', '9.11'), ('还剩 12 枚。', '12')):
             self.assertIn(why, '；'.join(check.check_text(t, self.facts)), t)
 
+    def test_可以复述玩家自己写的牌和数字(self):
+        t = '你担心的 4-7索 影响不明显，差 8000 点也一样，关键是对面立直（−5.57）。'
+        self.assertTrue(check.check_text(t, self.facts))
+        self.assertEqual(check.check_text(t, self.facts, said='怕 47s 放铳，而且还差8000点就能到 3 位'), [])
+        self.assertTrue(check.check_text('放铳率 30%。', self.facts, said='放铳率 30% 左右'))                      # 没算过的说法仍然拦
+        self.assertTrue(check.check_text('对面立直影响 8.5。', self.facts, said='差 8.5 千点'))                     # 玩家的数字不能安到要素头上
+        self.assertTrue(check.check_text('还差 12000 点。', {**self.facts, '没法检验的部分': '还差 12000 点'}))        # LLM 自己写的不能拿来作证
+
+    def test_单独去掉时明显的要素(self):
+        f = json.loads(json.dumps(self.facts))
+        t = '点数状况平均下来不明显，但只去掉它时合计会变成 −2.03，所以也起了作用。'
+        f['要素表']['各项'][2]['注意'] = '……'
+        self.assertEqual(check.check_text(t, f), [])
+        self.assertIn('不明显', '；'.join(check.check_text('所以点数状况起了作用。', self.facts)))
+        self.assertIn('点数状况', check.clear_names(f))
+
     def test_结论由重跑结果决定(self):
         v = lambda *k: check.allowed_verdicts([{'对理由': x} for x in k])
         self.assertEqual(v(), ['看不出来'])
         self.assertEqual(v('影响不明显', '相反'), ['不支持', '看不出来'])
         self.assertEqual(v('符合', '相反'), ['部分支持'])
-        self.assertIn('支持', v('符合'))
+        self.assertEqual(v('符合', '影响不明显'), ['部分支持'])              # 有一条不成立，就不能说全部成立
+        self.assertEqual(v('符合', '符合'), ['支持', '部分支持'])
         self.assertEqual(check.clear_names(self.facts), ['对面立直', '上家立直'])
 
 

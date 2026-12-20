@@ -134,7 +134,8 @@ def build_facts(d, indexed):
         facts['开局点数合计'] = sum(t['startScores'])
     elif f:
         facts['要素表'] = {'说明': T('各项影响加上局面本身等于合计'), '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
-                        '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2)} for x in f['items']]}
+                        '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
+                                **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
     return facts
 
 
@@ -373,7 +374,7 @@ class Job:
             try:
                 j = prompts.canon(_json(text))
                 said, verdict, active = str(j.get('讲解') or '').strip(), _VERDICTS.get(_key(j.get('结论') or ''), '?'), j.get('起作用的') or []
-                bad = check.check_text(said, facts, self.lang) if said else [T('没有写“讲解”')]
+                bad = check.check_text(said, facts, self.lang, self.text) if said else [T('没有写“讲解”')]
                 if verdict not in verdicts:
                     bad.append(T('按重跑结果，“结论”只能是：{x}', x=join(map(T, verdicts), ' 或 ') if kind == '理由' else T('空字符串')))
                 wrong = [str(x) for x in active if _key(x) not in known] if isinstance(active, list) else None

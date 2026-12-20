@@ -12,7 +12,7 @@ const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.r
 const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true,
+  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true,
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };
@@ -760,6 +760,7 @@ const sayIn = (d, t) => chiWith(d, t) ? T('用{tiles}吃', { tiles: chiWith(d, t
 const actIn = (d, t) => chiWith(d, t) ? `<span class="verb with">${label(t)}${chiWith(d, t).map(x => tile(x)).join('')}</span>` : act(t);
 
 // ---------- 候选与计算器事实 ----------
+const spaced = s => lang() === 'zh' && /^\d/.test(s) ? ' ' + s : s;            // 中文里数字前面留一个空格：都是 3 向听
 const shanten = n => n === 0 ? T('听牌') : T('{n} 向听', { n });
 const danger = n => `<span title="${T('朴素危险度 {n}：0 是现物，9 最危险', { n })}"><span class="word">${n === 0 ? T('现物') : n <= 3 ? T('较安全') : n <= 6 ? T('有风险') : T('危险')} </span>${n}</span>`;
 
@@ -799,8 +800,8 @@ function differ(d, p, q) {
   const of = t => d.candidates.find(c => c.act === t)?.calc, x = of(p), y = of(q);
   if (!x || !y) return {};
   const out = [x.xiangting === y.xiangting
-    ? T('两种打法都是{x}，进张 {a} 枚对 {b} 枚', { x: shanten(x.xiangting), a: x.accept, b: y.accept })
-    : T('{x}后{m}，{y}后{n}', { x: say(p), m: shanten(x.xiangting), y: say(q), n: shanten(y.xiangting) })];
+    ? T('两种打法都是{x}，进张 {a} 枚对 {b} 枚', { x: spaced(shanten(x.xiangting)), a: x.accept, b: y.accept })
+    : T('{x}后{m}，{y}后{n}', { x: say(p), m: spaced(shanten(x.xiangting)), y: say(q), n: spaced(shanten(y.xiangting)) })];
   if (d.riichi) out.push(T('危险度 {a} 对 {b}', { a: x.danger, b: y.danger }));
   return { x, y, out };
 }
@@ -909,6 +910,11 @@ function coldNote(d, f) {
   const one = x => T('{ai} 几乎不考虑{side}（倾向不到 1%）', { ai: x.ais.map(k => esc(AIS()[k].short)).join(T('、')), side: sideSay(d, f[x.side]) });
   return `<p class="cold">${f.cold.map(one).join(T('；'))}${T('。')}${T('这类冷门选择的数值波动更大，也更容易有偏差，只能当参考。')}</p>`;
 }
+/** 平均下来不明显、单独去掉却明显的要素：图上看着没用，悬停的数字却变很多，要说清楚。几个 AI 并排时说的是主 AI */
+function soloNote(f) {
+  const list = set.solo ? f.items.filter(x => x.solo) : [];
+  return list.length ? `<p class="cold">${list.map(x => T('{name}平均下来不明显，但其余不变、只去掉它，合计会从 {a} 变成 {b}', { name: `<b>${esc(T(x.name))}</b>`, a: signed(f.total), b: signed(f.total - x.single) })).join(T('；'))}${T('。')}${T('它起多大作用，要看别的要素在不在。')}</p>` : '';
+}
 /** 自选对比时，把两边的向听、进张、危险度写在图下面：它们没有单独拆成一项 */
 function pairFacts(d, f) {
   const { out } = cmpOf(d) ? differ(d, f.b[0], f.a[0]) : {};
@@ -926,7 +932,7 @@ function factorCard(d) {
     : f.pending ? pending(T('{ai} 的要素表正在计算，这一手已排到最前。', ai))
     : f.gone ? `<p class="note">${T('这一手的要素表当时没有算完，现在又找不到那个 AI（{ai}），所以没有结果。', ai)}</p>`
     : f.failed ? `<p class="note">${T('这一手的要素表没有算成，原因在“查看过程”里。别的手不受影响。')}</p>${again}`
-    : (f.by ? factorMulti(d, f) : factorOne(d, f)) + (f.by?.some(x => x.state === 'failed') ? again : '') + coldNote(d, f) + pairFacts(d, f);
+    : (f.by ? factorMulti(d, f) : factorOne(d, f)) + (f.by?.some(x => x.state === 'failed') ? again : '') + soloNote(f) + coldNote(d, f) + pairFacts(d, f);
   const share = set.share !== false, seg = f?.by && f.items.length ? `<span class="seg" role="group"><button data-share="1" aria-pressed="${share}">${T('占比')}</button><button data-share="0" aria-pressed="${!share}">${T('数值')}</button></span>` : '';
   return `<div class="card" data-card="factor"><h3>${T('各项要素起了多大作用')}${seg}</h3>${pairRow(d)}${body}</div>`;
 }
@@ -1157,7 +1163,7 @@ const TABS = {
   board: [() => T('牌桌与手牌'), boardPane],
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
-      <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('不是攻防难局的手，右边也多一张卡片，选好两边再拆解。关掉后只有攻防难局能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}
+      <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('不是攻防难局的手，右边也多一张卡片，选好两边再拆解。关掉后只有攻防难局能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
   }],
   layout: [() => T('界面布局'), layoutPane],
@@ -1501,7 +1507,21 @@ function nativeTitle() {
 addEventListener('pywebviewready', nativeTitle);
 $('lang').innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}" lang="${k}">${v}</option>`).join('');
 $('lang').value = lang();
-$('lang').onchange = () => { setLang($('lang').value); header(); S.view(); if (!$('settings').hidden) openTabs(tab); };
+$('lang').onchange = () => { setLang($('lang').value); header(); S.view(); relabel(); if (!$('settings').hidden) openTabs(tab); };
+/** 本机程序给的文字（检验的名称、AI 的设定、报错）也要换成新的语言：重新取一遍 */
+async function relabel() {
+  const id = S.analysis?.id, d = S.hand?.d;
+  if (!id) return;
+  S.details = d ? { [keyOf(d)]: Object.assign(d, { stale: true }) } : {};
+  for (const c of Object.values(S.cmp)) delete c.error;
+  try {
+    const o = await api('analyses/' + id);
+    if (S.analysis?.id !== id) return;
+    S.analysis.ais = o.ais;
+    if (o.factors_left) pollFactors();
+    S.view();
+  } catch { /* 留着原来的文字 */ }
+}
 header();
 
 $('home').onclick = $('to-home').onclick = () => { closeSettings(); welcome(); };
