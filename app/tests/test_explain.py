@@ -8,8 +8,9 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
-from app import check, explain, llm, service
+from app import check, explain, i18n, llm, prompts, service
 from app.server import analyses, make_server
 from app.service import Analysis, UserError
 from app.tests.fake_llm import FakeLLM
@@ -115,6 +116,15 @@ class 流程(Base):
         self.assertNotRegex(fix, r'\d\.\d')
         self.assertEqual([bool(t['error']) for t in a['tests']], [True, False, False])    # 失败的也保留，不挑证据
         self.assertEqual(a['reruns'], 3)
+
+    def test_提示词里是主_AI_的名字(self):
+        s = self.fake(plan((strip(self.names[0]), 'B')), say('看不出来。', '看不出来'), say('看不出来。', '看不出来'), say('看不出来。', '看不出来'))
+        with mock.patch.dict(self.a.ais[0], kind='akochan'):
+            self.assertEqual(self.ask().state, 'done')
+        for r in s.requests[:2]:                                        # 提检验、写结论各一次
+            text = r['body']['messages'][0]['content']
+            self.assertIn('Akochan', text)
+            self.assertNotRegex(text, 'Mortal|<AI>')
 
     def test_没法检验时也能回答(self):
         self.fake(plan(rest='对手的习惯没法靠改牌谱检验'), say('这一点没法检验，看不出来。', '看不出来'))
@@ -270,6 +280,20 @@ class 设置(Base):
         self.assertFalse(llm.save({'base_url': 'https://b.example/v1'})['has_key'])
         self.assertFalse(llm.save({'base_url': 'http://127.0.0.1:1234/v1', 'key': ''})['has_key'])
         self.assertTrue(llm.public()['ready'])                                  # 本机服务可以不填 key
+
+    def test_提示词不写死是哪个_AI(self):
+        for lang in i18n.LANGS:
+            for p in (prompts.DEFAULT, prompts.PLAN, prompts.WRITE):
+                self.assertNotIn('Mortal', p[lang])
+            self.assertTrue('<AI>' in prompts.PLAN[lang] and '<AI>' in prompts.WRITE[lang] and '<AI>' not in prompts.DEFAULT[lang])
+
+    def test_测试连接用界面语言(self):
+        self.addCleanup(i18n.set_lang, 'zh')
+        for lang, word in (('en', 'OK'), ('ja', 'はい'), ('zh', '可以')):
+            s = self.fake(word)
+            i18n.set_lang(lang)
+            llm.test()
+            self.assertIn(word, s.requests[0]['body']['messages'][0]['content'])
 
     @unittest.skipUnless(os.name == 'nt', '加密用的是 Windows 的功能')
     def test_key_加密保存(self):

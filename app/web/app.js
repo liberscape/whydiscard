@@ -82,12 +82,14 @@ async function welcome(error) {
   if (st.setup) setupGuide(st.setup);
   api('ais').then(aiLine, () => {});
 }
+const abroad = () => T('下载页打不开？它在海外网站 Hugging Face 上，有的地区要用网络代理才能打开。');
 /** 第一次打开：还没有能用的 AI，引导使用者去原页面下载权重，再选进来。放好之前导入不了牌谱，先收起来 */
 function setupGuide(x) {
   $('drop').hidden = $('after').hidden = true;
   $('setup').innerHTML = `<section class="setup"><h2>${T('还差一步：放入 AI 的权重')}</h2>
     <p>${T('分析要用日麻 AI 的权重文件。它由别人训练并公开，不能随本软件分发，需要你自己下载一次。')}</p>
-    <ol><li>${T('打开 {link}，点“Files and versions”，再点 {file} 右边的下载图标（约 {m} MB）。使用条件写在那一页。', { link: `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${T('Mortal 298k 的下载页')}</a>`, file: `<code>${esc(x.file)}</code>`, m: x.size_mb })}</li>
+    <ol><li>${T('打开 {link}，点“Files and versions”，再点 {file} 右边的下载图标（约 {m} MB）。使用条件写在那一页。', { link: `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${T('Mortal 298k 的下载页')}</a>`, file: `<code>${esc(x.file)}</code>`, m: x.size_mb })}
+        <br><span class="quiet">${abroad()}</span></li>
       <li>${T('下载完成后，把文件拖到下面，或点一下选择它。')}</li></ol>
     <label class="drop small" id="wdrop"><input type="file" id="wfile" accept=".pth,.pt,.safetensors"><b>${T('放入权重文件')}</b><span class="quiet">${T('会复制到模型文件夹，并核对是否和原页面的一致')}</span></label>
     <div id="wmsg" role="status"></div>
@@ -791,7 +793,7 @@ function candidateCard(d) {
     <td><span class="meter c0"><i style="width:${c.p * 100}%"></i></span><span class="pct">${pct(c.p)}</span></td>
     ${set.raw ? `<td>${c.q.toFixed(2).replace('-', '−')}</td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && d.riichi ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
   return `<div class="card" data-card="cand"><h3>${T('AI 怎么看这几个选择')}</h3><table class="cand"><thead><tr><th>${T('选择')}</th>
-      <th data-tip="${T('由 Mortal 的评分换算成的选择倾向。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('Mortal 输出的 Q 值，只能在同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
+      <th data-tip="${T('{ai} 对每个选择的倾向。不是胜率，也不是得点。', { ai: esc(AIS()[0].name) })}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('{ai} 的原始输出，只能在同一手里互相比较。', { ai: esc(AIS()[0].name) })}">${T('原始评分')}</th>` : ''}
       ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && d.riichi ? `<th data-tip="${T('只看现物、筋和字牌枚数的简单估计，不含读牌。')}">${T('危险度')}</th>` : ''}</tr></thead>
     <tbody>${keep.map(row).join('')}</tbody></table>
     ${rest.length ? `<p class="note">${T('另有 {n} 个选择，倾向合计 {p}', { n: rest.length, p: esc(pct(rest.reduce((s, c) => s + c.p, 0))) })}</p>` : ''}${facts(d)}</div>`;
@@ -1206,7 +1208,7 @@ const TABS = {
     } catch (e) { if ($('past-info')) $('past-info').innerHTML = notice(e.message); }
   }],
   more: [() => T('高级'), el => {
-    el.innerHTML = `${check('raw', T('显示原始评分'), T('Mortal 输出的 Q 值'))}${check('combos', T('显示全部组合的重跑结果'), T('要素表背后的每一次重跑'))}${check('manual', T('改条件重跑'), T('不经过 LLM，自己改立直、点数、手牌或牌河'))}
+    el.innerHTML = `${check('raw', T('显示原始评分'), T('AI 输出的原始数值，只能在同一个 AI、同一手里互相比较'))}${check('combos', T('显示全部组合的重跑结果'), T('要素表背后的每一次重跑'))}${check('manual', T('改条件重跑'), T('不经过 LLM，自己改立直、点数、手牌或牌河'))}
       <p class="edit-row"><button class="ghost outlined" id="reset">${T('显示设置恢复默认')}</button></p><p class="note">${T('恢复的是“牌桌与手牌”“失误、对比与时间轴”“快捷键与鼠标”“高级”里的全部内容，以及按钮大小。AI、LLM 接口、牌谱记录和拖出来的各部分大小不变。')}</p>`;
     $('reset').onclick = () => { const { remember } = set; Object.assign(set, DEFAULTS, { remember }); saveSettings(); delete lay.btn; saveLayout(); paint(); openTabs('more'); };
   }],
@@ -1433,7 +1435,7 @@ async function renderAis(el, data) {
     <p class="note">${T('把权重文件放进 {dir}（可以建子文件夹），再点“重新扫描”。', { dir: `<code>${esc(x.folder)}</code>` })}</p>
     ${installed(x)}
     <details><summary>${T('去哪里下载')}</summary><ul class="sources">${x.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)}</a> · ${esc(s.license)}${s.note ? `<br><small>${esc(T(s.note))}</small>` : ''}</li>`).join('')}</ul>
-      <p class="note">${T('权重不随本软件分发，请到原页面下载，并遵守各自的许可。')}</p></details>
+      <p class="note">${T('权重不随本软件分发，请到原页面下载，并遵守各自的许可。')}${abroad()}</p></details>
     ${changed ? `<p class="edit-row"><button class="primary" id="ai-redo">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
   const save = async body => { try { renderAis(el, await api('ais', body)); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); } };
   el.querySelectorAll('[data-ai]').forEach(i => i.onchange = () => save({ selected: i.checked ? [...sel, i.dataset.ai] : sel.filter(v => v !== i.dataset.ai) }));

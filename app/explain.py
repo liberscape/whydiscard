@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import check, i18n, llm, prompts
+from . import check, i18n, llm, models, prompts
 from .i18n import LANGS, T, join, lookup, render
 from .service import CLEAR, UserError
 
@@ -189,6 +189,7 @@ class Job:
         if self.d['after_reach']:
             raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
         self.a, self.b = sides(self.d)
+        self.ai = models.FAMILY[analysis.ais[0]['kind']]       # 主 AI：重跑用的就是它
         self.state, self.stage, self.answer, self.error = 'running', T('正在想怎么检验'), None, None
         self.calls, self.tokens, self.estimated, self.seconds, self.reruns = 0, 0, False, 0., 0
         self._cancel = threading.Event()
@@ -282,7 +283,7 @@ class Job:
         question = self._say(T('玩家没有写理由，请讲解这一手：你认为是什么让 AI 在这两边之间这样取舍？类型写“讲解”。') if self.mode == 'explain' else T('玩家说：{text}', text=self.text))
         earlier = [{'问': x['question'], '结论': x['text']} for x in self.analysis.answers.get(self.at, [])[-2:] if x['question']]
         before = f'{self._say(T("之前在这一手问过："))}\n{self._dump(earlier)}\n\n' if earlier else ''
-        messages = [self._system(prompts.fill(prompts.PLAN[self.lang], MAX=str(limit))),
+        messages = [self._system(prompts.fill(prompts.PLAN[self.lang], MAX=str(limit), AI=self.ai)),
                     {'role': 'user', 'content': f'{self._say(T("局面："))}\n{self._dump(build_facts(self.d, True))}\n\n{before}{question}'}]
         for again in range(2):
             text = self._chat(T('LLM 重写检验（上一次格式不对）') if again else T('LLM 提出检验并写下预测（还没看到任何重跑数值）'), messages)
@@ -366,7 +367,7 @@ class Job:
         more = focus[kind] + (focus['没有原因'] if kind == '讲解' and not names else '')
         self.stage = T('正在写结论')
         ask = T('玩家说：{text}', text=self.text) if self.text else T('玩家想听这一手的讲解。')
-        rules = prompts.fill(prompts.WRITE[self.lang], VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
+        rules = prompts.fill(prompts.WRITE[self.lang], AI=self.ai, VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
         messages = [self._system(rules + more),
                     {'role': 'user', 'content': f'{self._say(ask)}\n\n{self._say(T("事实："))}\n{self._dump(facts)}'}]
         known = {_key(render(x, c)) for x in names for c in LANGS}

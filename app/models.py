@@ -51,6 +51,8 @@ RIICHILM_KNOWN = {k for k, v in KNOWN.items() if v['name'].startswith('RiichiLM'
 # Akochan 不是一份权重而是一个程序文件夹，按它源码的提交号认（各人编译出的 ai.dll 不会逐字节相同）
 AKOCHAN = {'commit': '53188a0b926fbab38177f88c3cd87d554cf412af', 'name': 'Akochan', 'by': 'critter',
            'license': 'akochan 利用規約（非営利）', 'url': 'https://github.com/critter-mj/akochan'}
+# 各种类的通称。发给 LLM 用这个，不用文件或版本的名字：名字里的数字（298k、1M）会被它当成数值写进讲解，又被程序拦下
+FAMILY = {'mortal': 'Mortal', 'miai': 'Miai', 'janri': 'Janri', 'riichilm': 'RiichiLM', 'akochan': 'Akochan'}
 # 不随本软件分发，界面上列出下载页，由使用者自己去下
 SOURCES = [
     {'name': 'Mortal 298k', 'url': 'https://huggingface.co/VoidShine/mortal-298k', 'license': 'AGPL-3.0'},

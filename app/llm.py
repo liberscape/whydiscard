@@ -246,7 +246,7 @@ def test():
     cfg = load()
     if not public()['ready']:
         raise UserError(T('请先填好接口地址、key 和模型名并保存。'))
-    r = chat(cfg, [{'role': 'user', 'content': '请只回复两个字：可以'}], 4000)
+    r = chat(cfg, [{'role': 'user', 'content': prompts.PING[i18n.lang()]}], 4000)
     if not r['text'] and not r['thinking']:
         raise LLMError(T('连上了，但没有收到内容。请检查模型名。'))
     return {'model': r['model'], 'tokens': r['tokens'], 'seconds': r['seconds'], 'thinking': bool(r['thinking'])}
