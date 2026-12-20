@@ -1,0 +1,10 @@
+name: 建议或讲解不对 / Idea, or a doubtful explanation / 提案・解説への疑問
+description: 想要的功能，或者某一手的数值、讲解你不认同 / A feature you want, or numbers or an explanation you disagree with / 欲しい機能、または納得できない数値や解説
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 说说看 / Tell us / 内容
+      description: 说的是某一手的话，请附上截图，或写明局面和所用的 AI / For a specific decision, add a screenshot or describe the position and the AI used / 特定の局面については、スクリーンショットか、局面と使用した AI を書いてください
+    validations:
+      required: true

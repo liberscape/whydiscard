@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 常见问题 / FAQ / よくある質問
+    url: https://github.com/liberscape/whydiscard#readme
+    about: 装不上、脚本没反应、AI 去哪里下载，先看这里 / Installation, the userscript and where to get the AIs / インストール、スクリプト、AI の入手先

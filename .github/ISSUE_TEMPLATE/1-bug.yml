@@ -1,0 +1,33 @@
+name: 出错了 / Something is wrong / 不具合
+description: 报错、卡住、显示不对 / Errors, freezes, wrong display / エラー、フリーズ、表示の誤り
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        用中文、英语、日语写都可以。**不要贴 LLM 的 key。** 牌谱文件里有四家的昵称，贴之前请想一下，或先把昵称改掉。
+        Chinese, English or Japanese are all fine. **Never paste your LLM key.** Log files contain the four players' names, so consider removing them first.
+        中国語・英語・日本語のどれでもかまいません。**LLM の key は貼らないでください。** 牌譜ファイルには4人の名前が含まれるので、必要なら消してから添付してください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 做了什么，看到了什么 / What you did and what happened / 何をして、どうなったか
+      description: 有报错就把原文贴上来，截图也行 / Paste the error text or a screenshot / エラーの原文かスクリーンショットがあれば貼ってください
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你觉得应该怎样 / What you expected / 期待していた動作
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Version / バージョン
+      description: 设置 → 关于 / Settings → About / 設定 → このソフトについて
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统和所用的 AI / Windows version and the AI you use / Windows のバージョンと使用中の AI
+      placeholder: Windows 11, Mortal 298k
