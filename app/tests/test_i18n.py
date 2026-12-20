@@ -27,6 +27,7 @@ def read(p):
 
 PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(APP, '*.py'))}
 JS = {p: read(os.path.join(APP, 'web', p)) for p in ('app.js', 'tiles.js', 'i18n.js', 'store.js')}
+SCORE = read(os.path.join(service.ROOT, 'prototype', 'lib', 'score.js'))
 ENGINE_PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(service.ROOT, 'prototype', 'py', '*.py'))}
 
 
@@ -84,8 +85,15 @@ class 对照表(unittest.TestCase):
                 with self.subTest(s):
                     self.assertTrue(in_catalog(s), f'{name} 没有译文')
 
+    def test_役种都有译文(self):
+        names = re.findall(r"(?m)^  '?[^\s:']+(?: .)?'?: '([^']+)'", SCORE.split('const NAME = {')[1].split('};')[0]) + re.findall(r"'([^']*(?:满|役满|风[^']*))'", SCORE.split('const named')[1].split('const up')[0])
+        self.assertEqual(len(names), 46 + 6)
+        for k in (*names, '满贯', '累计役满'):
+            with self.subTest(k):
+                self.assertIn(k, CATALOG)
+
     def test_没有用不到的译文(self):
-        everything = '\n'.join([*PY.values(), *JS.values(), *ENGINE_PY.values()])
+        everything = '\n'.join([*PY.values(), *JS.values(), *ENGINE_PY.values(), SCORE])
         for k in CATALOG:
             if not re.fullmatch(r'赤?\{n\}[万饼索]', k):     # 牌名在代码里是拼出来的
                 with self.subTest(k):

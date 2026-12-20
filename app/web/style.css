@@ -141,6 +141,10 @@ html[data-edge=xy], html[data-edge=xy] * { cursor: move !important; }
 .worth .choice { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .worth small { margin-left: auto; color: var(--ink-3); }
 .busy.small { padding: 60px 0; }
+.yaku { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin-top: 6px; font-size: 13.5px; }
+.yaku b { margin-right: 6px; font-variant-numeric: tabular-nums; }
+.yaku span { padding: 1px 9px; border-radius: 20px; background: var(--accent-soft); }
+.yaku small { color: var(--ink-2); }
 .result-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .result-table td { padding: 6px 4px; border-top: 1px solid var(--line); }
 .result-table td small { color: var(--ink-3); margin-left: 8px; }

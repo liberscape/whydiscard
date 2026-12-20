@@ -106,7 +106,7 @@ function load(f) {
   if (s[0] == '{') {
     const j = JSON.parse(s);
     if (j.format != 'majsoul-compact-1') throw Error('不支持的牌谱格式: ' + j.format);
-    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map(parseRound) };
+    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...parseRound(r), ura: ts(String((j.ura || [])[i] || '')) })) };
   }
   return { uuid: '', names: ['', '', '', ''], rounds: s.split('\n').map(parseRound) };
 }

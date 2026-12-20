@@ -721,12 +721,21 @@ function topCard() {
   return list.length ? `<div class="card"><h3>${T('先看这几手')}</h3><p class="note">${T('AI 的首选和你选的，倾向差得最多的。')}</p>
       <ul class="worth">${list.map((h, i) => `<li><button data-worth="${i}"><b>${esc(T(h.name))} · ${T('第 {n} 巡', { n: h.turn })}</b><span class="choice">${isTile(h.actual) ? T('你打') : T('你选')} ${act(h.actual)}</span><span class="choice">${isTile(h.best) ? T('AI 打') : T('AI 选')} ${act(h.best)}</span><small class="num">${T('{a} 对 {b}', { a: esc(pct(h.p_actual)), b: esc(pct(h.p_best)) })}</small></button></li>`).join('')}</ul></div>` : '';
 }
+/** 和牌的役和点数。牌谱里没有直接记，由手牌算出来、和点数变化对得上才有 */
+const span = (a, b) => b > a ? `${a}～${b}` : `${a}`;
+function yakuList(e) {
+  return (e.win || []).map(w => {
+    const s = w.score, name = e.win.length > 1 ? `${who(w.who)} · ` : '';
+    if (!s) return `<p class="note">${name}${T('役种没有算出来：按手牌算的点数和牌谱里的对不上。')}</p>`;
+    const size = s.han ? T('{n} 番', { n: span(s.han, s.upto) }) + (s.han < 5 ? ' ' + T('{n} 符', { n: s.fu }) : '') : '', limit = s.limit ? (s.times > 1 ? T('{n} 倍役满', { n: s.times }) : T(s.limit)) : '';
+    return `<p class="yaku"><b>${name}${[size, limit].filter(Boolean).join(' · ')} · ${T('{n} 点', { n: s.points })}</b>${s.yaku.map(y => `<span>${esc(T(y.name))}${y.han || y.upto ? ` <small class="num">${span(y.han, y.upto)}</small>` : ''}</span>`).join('')}</p>${s.yaku.some(y => y.upto) ? `<p class="note">${T('这份牌谱没有记里宝牌，张数是从点数反推的；满贯以上多一番点数也一样，只能推出范围。')}</p>` : ''}`;
+  }).join('');
+}
 function renderIdle(rd, step) {
   const end = step >= rd.steps.length, o = S.analysis;
   const jumpBtn = k => { const n = S.decs.filter(KINDS[k].test).length; return `<button class="ghost" data-kind="${k}" ${n ? '' : 'disabled'}>${KINDS[k].name()} <span class="num">${n}</span></button>`; };
-  const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3><table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
-      <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table>
-      <p class="note">${T('役种和番数还看不到：现在的牌谱文件里没有记录。')}</p></div>` : '';
+  const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3>${yakuList(rd.end)}<table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
+      <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table></div>` : '';
   const east = o.east && set.east ? `<p class="hint">${T('这份是东风战。日麻 AI 都把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。我们用半庄牌谱试过：把南 4 局当成东 4 局，六手里约有一手首选会变。')}</p>` : '';
   $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
@@ -1376,10 +1385,12 @@ async function llmPane(el) {
         ${c.has_key ? `<p><button type="button" class="link" id="clear-key">${T('删除保存的 key')}</button></p>` : ''}
       </details>
       <div class="edit-row"><button class="primary">${T('保存')}</button><button type="button" class="ghost" id="llm-test">${T('测试连接')}</button><span class="quiet" id="llm-msg" role="status"></span></div>
-      <p class="note">${T('会发给服务商的只有：这一手的局面和数值，以及你写的话，不含昵称。token 费用由服务商向你收取。key 以明文存在这台电脑的 {file}。', { file: esc(c.file) })}</p>
+      <p class="note">${T('会发给服务商的只有：这一手的局面和数值，以及你写的话，不含昵称。token 费用由服务商向你收取。')} <span id="key-note"></span></p>
     </form>`;
+  const keyNote = () => { const x = S.llm; $('key-note').innerHTML = { sealed: T('key 加密后存在 {file}，只有这台电脑上你的 Windows 账号能解开。', { file: esc(x.file) }), plain: T('key 以明文存在 {file}，不要把这个文件发给别人。', { file: esc(x.file) }), lost: `<b>${T('以前存的 key 解不开（换了电脑或 Windows 账号就会这样），请重新填一次。')}</b>` }[x.key_state] || ''; };
+  keyNote();
   const form = $('llm'), msg = (t, bad) => { $('llm-msg').textContent = t; $('llm-msg').classList.toggle('bad', !!bad); };
-  const save = async () => { S.llm = await api('llm', Object.fromEntries(new FormData(form))); form.elements.key.value = ''; form.elements.key.placeholder = S.llm.has_key ? T('已保存，不改就留空') : ''; };
+  const save = async () => { S.llm = await api('llm', Object.fromEntries(new FormData(form))); form.elements.key.value = ''; form.elements.key.placeholder = S.llm.has_key ? T('已保存，不改就留空') : ''; keyNote(); };
   form.onsubmit = async e => { e.preventDefault(); try { await save(); msg(S.llm.ready ? T('已保存') : T('已保存，但还没填完整')); } catch (x) { msg(x.message, true); } };
   $('llm-test').onclick = async () => { msg(T('正在测试')); try { await save(); const r = await api('llm/test', {}); msg(T('可以用：{model}，{s} 秒，{n} token', { model: r.model, s: r.seconds, n: r.tokens })); } catch (x) { msg(x.message, true); } };
   $('prompt-reset').onclick = () => { form.elements.prompt.value = c.default_prompt; };

@@ -1,7 +1,7 @@
 "use strict";
 // 整局逐步回放：四家的信息全部可见，每条事件之后的牌桌各一份，界面据此一步一步地走。
 // 座位一律按“相对你”排：0 自家、1 下家、2 对面、3 上家。牌名用 mjai 写法。
-const { Board } = require('@kobalab/majiang-core'), { T } = require('./mjai'), { meld } = require('./table');
+const { Board } = require('@kobalab/majiang-core'), { T } = require('./mjai'), { meld } = require('./table'), { scores } = require('./score');
 const WIND = '东南西北';
 
 function seat(b, k) {
@@ -41,7 +41,8 @@ function replay(round, l) {
   const end = { type: res.type, delta: [0, 0, 0, 0] };
   if (res.type == '和') {
     end.delta = [0, 1, 2, 3].map(r => res.delta[abs(r)]);
-    end.win = res.win.map(w => ({ who: rel((w.seat - J + 4) % 4), tsumo: w.tsumo, t: T(w.pai[1] + w.pai[0]) }));
+    const got = scores(b, round);
+    end.win = res.win.map((w, i) => ({ who: rel((w.seat - J + 4) % 4), tsumo: w.tsumo, t: T(w.pai[1] + w.pai[0]), score: got[i] }));
     if (end.win.some(w => !w.tsumo)) {                            // 荣和：最后一次打牌（或被抢的加杠）的那家放铳
       let j = round.ev.length - 1;
       while (j > 0 && !round.ev[j].dapai && !round.ev[j].gang) j--;
