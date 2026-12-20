@@ -7,12 +7,17 @@ import time
 import traceback
 import webbrowser
 
-from . import i18n, models, service, window
+from . import i18n, local, service, window
 from .server import analyses, make_server
 
 
+DEFAULT_PORT = 8317
+
+
 def system_lang():
-    """命令行里的几句话和窗口的初始标题跟随系统语言；界面语言在右上角切换"""
+    """命令行里的几句话和窗口的初始标题：用界面上选过的语言，没选过就跟随系统"""
+    if (saved := local.ui()['lang']) in i18n.LANGS:
+        return saved
     name = (locale.getlocale()[0] or '').lower()
     return 'zh' if name.startswith(('zh', 'chinese')) else 'ja' if name.startswith('ja') else 'en'
 
@@ -20,7 +25,7 @@ def system_lang():
 def main():
     say = lambda text, **args: i18n.render(i18n.T(text, **args), system_lang())
     ap = argparse.ArgumentParser(prog='python -m app', description=say('为何切'))
-    ap.add_argument('--port', type=int, default=8317)
+    ap.add_argument('--port', type=int, help=say('本机服务用的端口，不写就用 {port}', port=DEFAULT_PORT))
     ap.add_argument('--browser', action='store_true', help=say('用浏览器打开界面，不开独立窗口'))
     ap.add_argument('--no-browser', action='store_true', help=say('只启动本机服务，不打开界面'))
     ap.add_argument('--debug', action='store_true', help=say('窗口里允许右键菜单和开发者工具'))
@@ -32,20 +37,22 @@ def main():
         tell(say('没法打开独立窗口（{why}），改用浏览器。', why=why), box=True)
         use_window = False
     try:
-        server = wait_for_port(args.port) if use_window else make_server(args.port)
-        if server is None:
-            return                         # 已经开着一个，切过去就行
+        server = bind(args.port, use_window)
+    except PermissionError:
+        tell(say('端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。', port=args.port), box=True)
+        raise SystemExit(1) from None
     except OSError:
-        if not use_window:
-            tell(say('端口 {port} 被占用。可能已经开着一个“为何切”；也可以用 --port 换一个端口。', port=args.port), box=True)
-            raise SystemExit(1)
-        server = make_server(0)            # 端口被别的程序占了。窗口自己知道地址，换个空闲端口即可
+        tell(say('端口 {port} 被占用。可能已经开着一个“为何切”；也可以用 --port 换一个端口。', port=args.port or DEFAULT_PORT), box=True)
+        raise SystemExit(1) from None
+    if server is None:
+        return                             # 已经开着一个，它的窗口已经切到最前
     url = f'http://127.0.0.1:{server.server_address[1]}/'
     tell(say('为何切已启动：{url}', url=url))
     threading.Thread(target=warm_up, daemon=True).start()
     try:
         if use_window:
             tell(say('关闭窗口即可退出。'))
+            local.announce(server.server_address[1])
             window.opening()
             threading.Thread(target=server.serve_forever, daemon=True).start()
             window.run(url, system_lang(), debug=args.debug)
@@ -64,17 +71,40 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        local.retire()
         server.server_close()
         for a in analyses.values():
             a.close()
 
 
+def bind(asked, use_window):
+    """绑定端口。返回 None：已经开着一个“为何切”，它的窗口已经切到最前，这一个不用再开。
+
+    没有指定端口时，8317 用不了就换个空闲的：有的电脑上 Windows 会把这一段端口留给 Hyper-V、WSL，绑定直接被拒绝（10013）。
+    界面自己知道地址，设置存在数据文件夹里，换端口没有影响。不开窗口时，8317 被占着多半是已经开着一个，所以照常报错"""
+    port = DEFAULT_PORT if asked is None else asked
+    other = local.running() if use_window and asked is None else None
+    if other and other != port and window.show_running(other) == 'shown':
+        return None
+    try:
+        return wait_for_port(port) if use_window else make_server(port)
+    except PermissionError:
+        if asked is not None and not use_window:
+            raise
+    except OSError:
+        if not use_window:
+            raise
+    return make_server(0)
+
+
 def wait_for_port(port):
-    """占着端口的是另一个“为何切”时：有窗口就切过去（返回 None）；正在关闭就等它关完。是别的程序则照常报错"""
+    """占着端口的是另一个“为何切”时：有窗口就切过去（返回 None）；正在关闭就等它关完。是别的程序、或端口被系统保留，则照常报错"""
     end = time.time() + 8
     while True:
         try:
             return make_server(port)
+        except PermissionError:
+            raise
         except OSError:
             state = window.show_running(port)
             if state == 'shown':
@@ -112,7 +142,7 @@ def crashed():
     text = traceback.format_exc()
     if sys.stderr:
         print(text, file=sys.stderr)
-    log = models.home() / 'error.log'
+    log = local.home() / 'error.log'
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(text, encoding='utf-8')

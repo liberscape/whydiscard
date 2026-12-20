@@ -10,10 +10,9 @@ import socket
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import i18n, prompts
+from . import i18n, local, prompts
 from .i18n import T
 from .service import UserError
 
@@ -22,7 +21,7 @@ LIMITS = {'tests': (1, 10, 4), 'tokens': (4000, 400000, 40000)}     # 下限、�
 
 
 def settings_file():
-    return Path(os.environ.get('NAZEKIRU_HOME') or Path.home() / '.nazekiru') / 'llm.json'
+    return local.home() / 'llm.json'
 
 
 def load():

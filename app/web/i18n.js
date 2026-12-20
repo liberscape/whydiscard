@@ -1,16 +1,18 @@
 // 三语。代码里直接写中文原文，译文在 i18n.json（和后端共用）。模板写法见 app/i18n.py，两边规则必须一致。
+import { put, stored } from './store.js';
+
 export const LANGS = { zh: '中文', en: 'English', ja: '日本語' };
 const CATALOG = await (await fetch('i18n.json')).json();
 
 const guess = () => navigator.languages.map(x => x.slice(0, 2)).find(x => LANGS[x]) || 'en';
-let current = localStorage.getItem('nazekiru-lang');
+let current = stored('lang');
 if (!LANGS[current]) current = guess();
 document.documentElement.lang = current === 'zh' ? 'zh-CN' : current;
 
 export const lang = () => current;
 export function setLang(x) {
   current = x;
-  localStorage.setItem('nazekiru-lang', x);
+  put('lang', x);
   document.documentElement.lang = x === 'zh' ? 'zh-CN' : x;
 }
 

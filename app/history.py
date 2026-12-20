@@ -11,14 +11,14 @@ import re
 import shutil
 import threading
 
-from . import i18n, models
+from . import i18n, local
 
 VERSION = 1
 _lock = threading.Lock()
 
 
 def root():
-    return models.home() / 'history'
+    return local.home() / 'history'
 
 
 def _dir(id_):
@@ -30,18 +30,11 @@ def _plain(x):
     return x.item()
 
 
-def _write(path, data):
-    tmp = path.with_name(path.name + '.tmp')           # 写完再换名，写到一半断电也不会弄坏原来的
-    tmp.write_bytes(data)
-    tmp.replace(path)
-
-
 def save(id_, meta, data):
     with _lock:
         d = _dir(id_)
-        d.mkdir(parents=True, exist_ok=True)
-        _write(d / 'data.json.gz', gzip.compress(json.dumps(i18n.pack({'version': VERSION, **data}), ensure_ascii=False, default=_plain).encode('utf-8'), 6))
-        _write(d / 'meta.json', json.dumps({**meta, 'id': id_}, ensure_ascii=False, default=_plain).encode('utf-8'))
+        local.write(d / 'data.json.gz', gzip.compress(json.dumps(i18n.pack({'version': VERSION, **data}), ensure_ascii=False, default=_plain).encode('utf-8'), 6))
+        local.write(d / 'meta.json', json.dumps({**meta, 'id': id_}, ensure_ascii=False, default=_plain).encode('utf-8'))
 
 
 def load(id_):

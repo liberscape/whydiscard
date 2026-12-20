@@ -1,4 +1,5 @@
 import { T, lang, setLang, LANGS } from './i18n.js';
+import { put, stored } from './store.js';
 import { tile, act, say, label, isTile, TILES } from './tiles.js';
 
 const $ = id => document.getElementById(id);
@@ -7,7 +8,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const signed = v => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
 const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.round(p * 100) + '%';
 
-// ---------- 设置（只存在这台电脑的浏览器里） ----------
+// ---------- 设置（存在这台电脑的数据文件夹里，见 store.js） ----------
 const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
@@ -15,14 +16,12 @@ const DEFAULTS = {
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };
-const set = { ...DEFAULTS };
-try { Object.assign(set, JSON.parse(localStorage.getItem('nazekiru') || '{}')); } catch { /* 存坏了就用默认 */ }
-const saveSettings = () => localStorage.setItem('nazekiru', JSON.stringify(set));
+const set = { ...DEFAULTS, ...stored('settings') };
+const saveSettings = () => put('settings', set);
 
 const LAYOUT = () => ({ cards: {} });                                        // 使用者拖出来的大小，都按占总体的比例存；没拖过的自动
-let lay = LAYOUT();
-try { lay = { ...lay, ...JSON.parse(localStorage.getItem('nazekiru-layout') || '{}') }; } catch { /* 同上 */ }
-const saveLayout = () => localStorage.setItem('nazekiru-layout', JSON.stringify(lay));
+let lay = { ...LAYOUT(), ...stored('layout') };
+const saveLayout = () => put('layout', lay);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const S = { analysis: null, hand: null, pending: null, llm: null, job: null, view: () => {} };

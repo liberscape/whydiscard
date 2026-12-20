@@ -864,5 +864,7 @@
  "源码": ["Source code", "ソースコード"],
  "许可证": ["License", "ライセンス"],
  "第三方声明": ["Third-party notices", "サードパーティー告知"],
- "程序在 {a}，你的数据（设置、牌谱记录、权重、组件）在 {b}。": ["The program is in {a}. Your data (settings, saved logs, weights, components) is in {b}.", "プログラムは {a}、あなたのデータ（設定・牌譜の記録・重み・コンポーネント）は {b} にあります。"]
+ "程序在 {a}，你的数据（设置、牌谱记录、权重、组件）在 {b}。": ["The program is in {a}. Your data (settings, saved logs, weights, components) is in {b}.", "プログラムは {a}、あなたのデータ（設定・牌譜の記録・重み・コンポーネント）は {b} にあります。"],
+ "本机服务用的端口，不写就用 {port}": ["port for the local service (default: {port})", "ローカルサービスのポート（省略時は {port}）"],
+ "端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。": ["Port {port} is reserved by the system or not permitted. Use --port to choose another one.", "ポート {port} はシステムが予約しているか、使う権限がありません。--port で別のポートを指定してください。"]
 }

@@ -20,7 +20,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import models
+from . import local, models
 from .i18n import T
 
 UV = {'version': '0.14.0', 'url': 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip',
@@ -40,7 +40,7 @@ JOB = {}                       # 正在进行（或刚结束）的安装：界�
 
 
 def root():
-    return models.home() / 'components'
+    return local.home() / 'components'
 
 
 def _flags():
@@ -229,9 +229,9 @@ def _riichilm_src(dest):
 def _install_riichilm(variant):
     v = VARIANTS[variant]
     need = v['disk'] * 1.3 * 2**30
-    free = shutil.disk_usage(models.home()).free
+    free = shutil.disk_usage(local.home()).free
     if free < need:
-        raise RuntimeError(T('磁盘空间不够：需要约 {a} GB，{p} 所在的盘只剩 {b} GB', a=round(need / 2**30, 1), p=str(models.home()), b=round(free / 2**30, 1)))
+        raise RuntimeError(T('磁盘空间不够：需要约 {a} GB，{p} 所在的盘只剩 {b} GB', a=round(need / 2**30, 1), p=str(local.home()), b=round(free / 2**30, 1)))
     uv = _uv()
     c = root() / 'riichilm'
     shutil.rmtree(c, ignore_errors=True)

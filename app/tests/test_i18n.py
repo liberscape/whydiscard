@@ -18,9 +18,15 @@ from app.tests.test_explain import KEY, Base, plan, say, strip
 APP = os.path.join(service.ROOT, 'app')
 HAN = re.compile('[一-鿿]')
 KANA_HAN = re.compile('[\u3040-ヿ一-鿿]')
-read = lambda p: open(p, encoding='utf-8').read()
+
+
+def read(p):
+    with open(p, encoding='utf-8') as h:
+        return h.read()
+
+
 PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(APP, '*.py'))}
-JS = {p: read(os.path.join(APP, 'web', p)) for p in ('app.js', 'tiles.js', 'i18n.js')}
+JS = {p: read(os.path.join(APP, 'web', p)) for p in ('app.js', 'tiles.js', 'i18n.js', 'store.js')}
 ENGINE_PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(service.ROOT, 'prototype', 'py', '*.py'))}
 
 

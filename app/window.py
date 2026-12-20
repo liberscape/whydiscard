@@ -6,8 +6,7 @@ Microsoft Edge WebView2）。所以页面、接口、雀魂脚本的安装地址
 import os
 import sys
 
-from . import i18n, server
-from .llm import settings_file
+from . import i18n, local, server
 
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web', 'icon.ico')
 WEBVIEW2_URL = 'https://developer.microsoft.com/microsoft-edge/webview2/'
@@ -101,8 +100,7 @@ def bring_to_front(window):
 def show_running(port):
     """端口被占用时，看是不是已经开着一个“为何切”。
 
-    返回 'shown'：是，它的窗口已经切到最前；'closing'：是，正在关闭，等一下端口就空出来；None：别的程序，或没有窗口。
-    设置按“网址 + 端口”存，在别的端口再开一个窗口，看起来就像设置全丢了，所以不另开"""
+    返回 'shown'：是，它的窗口已经切到最前；'closing'：是，正在关闭，等一下端口就空出来；None：别的程序，或没有窗口"""
     import json
     import urllib.request
     if sys.platform == 'win32':
@@ -162,6 +160,6 @@ def run(url, lang, debug=False):
     server.WINDOW['show'] = lambda: bring_to_front(bridge._window)
     bridge._window.events.closing += lambda: server.WINDOW.update(show=None, closing=True)
     webview.start(
-        private_mode=False,                                        # 要记住界面语言和显示设置
-        storage_path=str(settings_file().parent / 'webview'),
+        private_mode=False,                                        # 以前的版本把界面设置存在这里，第一次打开时要读出来搬走（web/store.js）
+        storage_path=str(local.home() / 'webview'),
         icon=ICON if os.path.exists(ICON) else None, debug=debug)

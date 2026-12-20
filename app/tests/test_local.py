@@ -1,0 +1,139 @@
+"""启动、端口、界面设置和其他存在本机的小文件。不载入 AI，几秒跑完：python -m unittest app.tests.test_local"""
+import http.client
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from app import __main__ as start
+from app import local, server, service, window
+from app.server import make_server
+from app.tests.test_app import _home
+
+
+class 临时目录(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        h = _home(self.tmp.name)
+        h.__enter__()
+        self.addCleanup(h.__exit__)
+
+    def serve(self, port=0):
+        s = make_server(port)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        return s.server_address[1]
+
+    def ask(self, port, method, path, body=None):
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+        self.addCleanup(c.close)
+        c.request(method, path, None if body is None else json.dumps(body), {'Content-Type': 'application/json'})
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+
+
+class 界面设置(临时目录):
+    def test_存在数据文件夹里_换端口还在(self):
+        a, b = self.serve(), self.serve()
+        self.assertEqual(self.ask(a, 'GET', '/api/ui'), (200, {'settings': None, 'layout': None, 'lang': None}))
+        self.assertEqual(self.ask(a, 'POST', '/api/ui', {'settings': {'best': 30}})[0], 200)
+        self.assertEqual(self.ask(a, 'POST', '/api/ui', {'lang': 'ja'})[0], 200)                  # 只改一部分，别的不动
+        self.assertEqual(self.ask(b, 'GET', '/api/ui')[1], {'settings': {'best': 30}, 'layout': None, 'lang': 'ja'})
+        self.assertEqual(start.system_lang(), 'ja')                                                # 窗口的初始标题跟着选过的语言
+
+    def test_不认识的内容不写进去_坏文件当作没有(self):
+        a = self.serve()
+        for q in ({'settings': 'x'}, {'别的': {}}, {'lang': 3}):
+            self.assertEqual(self.ask(a, 'POST', '/api/ui', q)[0], 400, q)
+        self.assertFalse((local.home() / 'ui.json').exists())
+        local.write(local.home() / 'ui.json', b'{"settings": {"best')
+        self.assertEqual(local.ui(), {'settings': None, 'layout': None, 'lang': None})
+
+    @unittest.skipUnless(shutil.which('node'), '没有 Node')
+    def test_以前存在浏览器里的设置会搬过来(self):
+        store = os.path.join(self.tmp.name, 'store.mjs')
+        shutil.copy(os.path.join(service.ROOT, 'app', 'web', 'store.js'), store)
+
+        def run(saved, old):
+            """打开一次界面：saved 是本机已经存的，old 是浏览器里以前存的。返回 读到的、写回本机的"""
+            js = '''const [saved, old] = JSON.parse(process.argv[1]), sent = [];
+              globalThis.localStorage = { getItem: k => old[k] ?? null };
+              globalThis.fetch = async (u, o) => { if (o?.method) sent.push(JSON.parse(o.body)); return { ok: true, json: async () => structuredClone(saved) }; };
+              const m = await import('./store.mjs');
+              m.put('layout', { btn: 2 }); m.put('layout', { btn: 3 });
+              await new Promise(r => setTimeout(r, 20));
+              console.log(JSON.stringify([m.stored('settings'), m.stored('lang'), Object.assign({}, ...sent)]));'''
+            out = subprocess.run(['node', '--input-type=module', '-e', js, json.dumps([saved, old])], cwd=self.tmp.name, capture_output=True, encoding='utf-8', timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)
+
+        none = {'settings': None, 'layout': None, 'lang': None}
+        self.assertEqual(run(none, {'nazekiru': '{"best":30}', 'nazekiru-lang': 'en'}), [{'best': 30}, 'en', {'settings': {'best': 30}, 'lang': 'en', 'layout': {'btn': 3}}])
+        self.assertEqual(run({**none, 'settings': {'best': 40}}, {'nazekiru': '{"best":30}'}), [{'best': 40}, None, {'layout': {'btn': 3}}])      # 本机已经有的为准
+        self.assertEqual(run(none, {'nazekiru': '{坏了'}), [None, None, {'layout': {'btn': 3}}])
+
+
+class 端口(临时目录):
+    def refuse(self, error):
+        """让 8317 绑不上，别的端口照常"""
+        return mock.patch.object(start, 'make_server', lambda port: (_ for _ in ()).throw(error) if port == start.DEFAULT_PORT else make_server(port))
+
+    def test_默认端口被系统保留时立刻换一个(self):
+        with self.refuse(PermissionError(13, '10013')), mock.patch.object(start.time, 'sleep', side_effect=AssertionError('不该等')):
+            for use_window in (True, False):
+                s = start.bind(None, use_window)
+                self.assertNotEqual(s.server_address[1], start.DEFAULT_PORT)
+                s.server_close()
+            with mock.patch.object(start, 'DEFAULT_PORT', 12345), self.assertRaises(PermissionError):   # 使用者自己指定的端口：说清楚，不偷偷换
+                start.bind(12345, False)
+
+    def test_默认端口被别的程序占着(self):
+        with socket.socket() as other:
+            other.bind(('127.0.0.1', 0))
+            other.listen()
+            with mock.patch.object(start, 'DEFAULT_PORT', other.getsockname()[1]), mock.patch.object(window, 'show_running', return_value=None):
+                s = start.bind(None, True)                                             # 窗口自己知道地址，换一个就行
+                self.assertNotEqual(s.server_address[1], other.getsockname()[1])
+                s.server_close()
+                with self.assertRaises(OSError):                                       # 浏览器模式多半是已经开着一个
+                    start.bind(None, False)
+
+    def test_开在别的端口的窗口也找得到(self):
+        port = self.serve()
+        old = dict(server.WINDOW)
+        self.addCleanup(server.WINDOW.update, old)
+        shown = []
+        server.WINDOW.update(show=lambda: shown.append(1) or True)
+        local.write_json(local.home() / 'running.json', {'port': port, 'pid': os.getppid()})
+        self.assertEqual(local.running(), port)
+        self.assertEqual((start.bind(None, True), shown), (None, [1]))
+        s = start.bind(0, True)                                                        # 明确指定了端口的，照办
+        s.server_close()
+        self.assertEqual(shown, [1])
+
+    def test_正在运行的记号(self):
+        local.announce(4321)
+        self.assertEqual(local.read_json(local.home() / 'running.json'), {'port': 4321, 'pid': os.getpid()})
+        self.assertIsNone(local.running())                                             # 自己不算
+        local.retire()
+        self.assertFalse((local.home() / 'running.json').exists())
+        p = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE)
+        self.assertTrue(local.alive(p.pid))
+        local.write_json(local.home() / 'running.json', {'port': 4321, 'pid': p.pid})
+        local.retire()                                                                 # 别的程序写的不能删
+        self.assertEqual(local.running(), 4321)
+        p.communicate(b'\n')
+        self.assertFalse(local.alive(p.pid))                                           # 已经结束：记号是上次意外退出留下的
+        self.assertIsNone(local.running())
+
+
+if __name__ == '__main__':
+    unittest.main()

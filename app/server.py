@@ -9,7 +9,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import REPO, __version__, components, explain, history, i18n, llm, models, service
+from . import REPO, __version__, components, explain, history, i18n, llm, local, models, service
 from .i18n import T
 from .service import Analysis, UserError
 
@@ -118,7 +118,14 @@ def _show():
 
 
 def _about():
-    return {'version': __version__, 'repo': REPO, 'folder': service.ROOT, 'data': str(models.home())}
+    return {'version': __version__, 'repo': REPO, 'folder': service.ROOT, 'data': str(local.home())}
+
+
+def _save_ui(q):
+    try:
+        return local.save_ui(q)
+    except ValueError:
+        raise UserError(T('请求格式不对')) from None
 
 
 def _component(fn, *args):
@@ -151,6 +158,7 @@ def _trace(id_):
 GET = [
     (r'/api/status', service.status),
     (r'/api/about', _about),
+    (r'/api/ui', local.ui),
     (r'/api/analyses/(\w+)', lambda i: _analysis(i).overview()),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)', lambda i, r, e: _analysis(i).detail(int(r), int(e))),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/compare/(\w+)/(\w+)', lambda i, r, e, a, b: _analysis(i).compare(int(r), int(e), a, b)),
@@ -166,6 +174,7 @@ GET = [
 ]
 POST = [
     (r'/api/show', lambda q: _show()),
+    (r'/api/ui', _save_ui),
     (r'/api/inspect', lambda q: service.parse_record(_demo() if q.get('demo') else str(q.get('text', '')))),
     (r'/api/analyses', lambda q: _add(_new(_demo() if q.get('demo') else str(q.get('text', '')), q.get('seat'), q.get('remember')))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(

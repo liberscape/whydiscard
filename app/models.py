@@ -13,6 +13,7 @@ import threading
 import uuid
 from pathlib import Path
 
+from . import local
 from .i18n import T
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -85,12 +86,8 @@ _lock = threading.RLock()
 _engines = {}
 
 
-def home():
-    return Path(os.environ.get('NAZEKIRU_HOME') or Path.home() / '.nazekiru')
-
-
 def folder():
-    f = home() / 'models'
+    f = local.home() / 'models'
     f.mkdir(parents=True, exist_ok=True)
     return f
 
@@ -129,7 +126,7 @@ def _akochan_folders():
     """Akochan 的程序文件夹：按需安装的组件位置，或使用者放进模型文件夹的"""
     import akochan
     out = []
-    for f in (home() / 'components' / 'akochan', folder()):
+    for f in (local.home() / 'components' / 'akochan', folder()):
         x = akochan.find(str(f))
         if x and os.path.normcase(x) not in {os.path.normcase(y) for y in out}:
             out.append(x)
@@ -321,7 +318,7 @@ def _entry(path, hit, dll):
 
 # ---------- 使用者的选择 ----------
 def _settings_file():
-    return home() / 'ais.json'
+    return local.home() / 'ais.json'
 
 
 def settings():
@@ -345,9 +342,7 @@ def save(selected=None, bot=None):
         if bot not in ('A', 'B', 'C', 'H'):
             raise ValueError
         s['bot'] = bot
-    home().mkdir(parents=True, exist_ok=True)
-    with open(_settings_file(), 'w', encoding='utf-8') as h:
-        json.dump(s, h, ensure_ascii=False, indent=1)
+    local.write_json(_settings_file(), s)
     return s
 
 
