@@ -69,6 +69,9 @@ Type: filesandordirs; Name: "{app}\app"; Check: Ours
 Type: filesandordirs; Name: "{app}\lib"; Check: Ours
 Type: filesandordirs; Name: "{app}\python"; Check: Ours
 Type: filesandordirs; Name: "{app}\prototype"; Check: Ours
+Type: filesandordirs; Name: "{app}\vendor"; Check: Ours
+Type: filesandordirs; Name: "{app}\node"; Check: Ours
+Type: filesandordirs; Name: "{app}\userscript"; Check: Ours
 Type: filesandordirs; Name: "{app}\licenses"; Check: Ours
 
 [Files]

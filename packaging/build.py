@@ -11,6 +11,7 @@
 - 不带权重（它由别人训练，要到原页面下载），第一次打开时界面会引导使用者自己下载。
 """
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -38,7 +39,7 @@ FILES = {
                                 '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'),
 }
 # 微软 VC 运行库：推理库要 msvcp140.dll，干净的 Windows 上不一定有。微软允许随程序一起分发（生成工具里的 Redist 文件夹）
-VC_RUNTIME = ('msvcp140.dll',)
+VC_RUNTIME = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 NEED_BUNDLED = ('msvcp', 'vcruntime', 'concrt', 'vcomp', 'python3')      # 这些不算 Windows 自带，依赖到了就必须在程序文件夹里
 
 
@@ -109,8 +110,25 @@ def python():
         sorted(Path(r'C:\Program Files\Microsoft Visual Studio').glob(r'20*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT'))
     if not vc:
         raise SystemExit('找不到微软 VC 运行库（Visual Studio 生成工具的 Redist 文件夹）')
-    for n in VC_RUNTIME:
-        copy(vc[-1] / n, APP / 'python' / n)
+    vc = max(vc, key=lambda d: file_version(d / 'msvcp140.dll'))
+    for n in runtime(vc, APP / 'python'):
+        copy(vc / n, APP / 'python' / n)
+
+
+def file_version(path):
+    v, p, n = ctypes.windll.version, ctypes.c_void_p(), ctypes.c_uint()
+    b = ctypes.create_string_buffer(v.GetFileVersionInfoSizeW(str(path), None))
+    if not (v.GetFileVersionInfoW(str(path), 0, len(b), b) and v.VerQueryValueW(b, '\\', ctypes.byref(p), ctypes.byref(n))):
+        raise SystemExit(f'读不出版本号：{path}')
+    high, low = struct.unpack_from('<II', ctypes.string_at(p, n.value), 8)
+    return high >> 16, high & 0xffff, low >> 16, low & 0xffff
+
+
+def runtime(redist, python):
+    """要从生成工具复制哪几个运行库。msvcp140.dll 不能比它依赖的 vcruntime140.dll 新：Python 自带的 vcruntime 更新时留着它，
+    只补 msvcp140；生成工具里的更新时三个一起换。不能一律用生成工具里的，那会把 Python 自带的换成旧的"""
+    newer = file_version(redist / 'msvcp140.dll') > file_version(python / 'vcruntime140.dll')
+    return VC_RUNTIME if newer else VC_RUNTIME[:1]
 
 
 def program():
