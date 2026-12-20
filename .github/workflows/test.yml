@@ -39,5 +39,5 @@ jobs:
           python -m unittest -v
           app.tests.test_i18n.对照表 app.tests.test_i18n.换语言 app.tests.test_i18n.结论检查
           app.tests.test_explain.设置 app.tests.test_explain.结论检查
-          app.tests.test_local.界面设置 app.tests.test_local.端口 app.tests.test_local.组件
+          app.tests.test_local.界面设置 app.tests.test_local.端口 app.tests.test_local.组件 app.tests.test_local.检查更新
           app.tests.test_app.图标 app.tests.test_app.前几局跟着换座位

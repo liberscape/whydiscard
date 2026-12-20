@@ -177,8 +177,8 @@ Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to
 
 ## Privacy and network use
 
-- All analysis runs on your computer. There is no account, no usage tracking and no automatic update check. To look for a new version, use the releases link under Settings → About.
-- The app goes online in only two cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources.
+- All analysis runs on your computer. There is no account, no usage tracking and no automatic update check. To look for a new version, click "Check for updates" under Settings → About.
+- The app goes online in only three cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources; when you click "Check for updates", it looks up the version number on this project's GitHub releases page once.
 - The window uses Microsoft Edge WebView2, which is part of Windows. Microsoft decides what WebView2 itself sends. Your script manager checks this project's GitHub repository for script updates, which you can turn off in Tampermonkey.
 - Only the position, the computed numbers and what you write are sent to the LLM, never player names.
 - Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the four players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.

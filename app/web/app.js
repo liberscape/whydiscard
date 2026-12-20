@@ -1217,9 +1217,20 @@ const TABS = {
     if (!x || !el.isConnected) return;
     const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noreferrer">${text}</a>`;
     el.innerHTML = `<p>${T('为何切')} ${esc(x.version)}</p>
+      ${x.repo ? `<p class="edit-row about-update"><button class="ghost outlined" id="update">${T('检查更新')}</button><span class="quiet" id="update-msg" role="status">${T('点了才会连接 GitHub 查一次，平时不会自动检查')}</span></p>` : ''}
       <p>${T('免费、开源，许可证是 AGPL-3.0-or-later，永不收费。数值反映所用 AI 的偏好，不是标准答案；只用于赛后复盘。')}</p>
-      <p class="edit-row about-links">${x.repo ? link(x.repo, T('源码')) + link(x.repo + '/releases', T('发布页（新版本）')) : ''}${link('/LICENSE.txt', T('许可证'))}${link('/THIRD_PARTY_NOTICES.txt', T('第三方声明'))}</p>
+      <p class="edit-row about-links">${x.repo ? link(x.repo, T('源码')) + link(x.repo + '/releases', T('发布页')) : ''}${link('/LICENSE.txt', T('许可证'))}${link('/THIRD_PARTY_NOTICES.txt', T('第三方声明'))}</p>
       <p class="note">${T('程序在 {a}，你的数据（设置、牌谱记录、权重、组件）在 {b}。', { a: `<code>${esc(x.folder)}</code>`, b: `<code>${esc(x.data)}</code>` })}</p>`;
+    if ($('update')) $('update').onclick = async () => {
+      const b = $('update'), m = $('update-msg'), say = (html, bad) => { m.innerHTML = html; m.classList.toggle('bad', !!bad); };
+      b.disabled = true;
+      say(T('正在检查'));
+      try {
+        const r = await api('update', {});
+        say(r.newer ? `<b>${T('有新版本 {v}', { v: esc(r.latest) })}</b> · ${link(r.url, T('打开下载页'))}` : T('已经是最新版本'));
+      } catch (e) { say(esc(e.message), true); }
+      b.disabled = false;
+    };
   }],
 };
 const check = (k, name, note) => `<label class="opt"><span>${name}<small>${note}</small></span><input type="checkbox" data-k="${k}" ${set[k] ? 'checked' : ''}></label>`;

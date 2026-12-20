@@ -9,7 +9,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import REPO, __version__, components, explain, history, i18n, llm, local, models, service
+from . import REPO, __version__, components, explain, history, i18n, llm, local, models, service, update
 from .i18n import T
 from .service import Analysis, UserError
 
@@ -201,6 +201,7 @@ POST = [
     (r'/api/components/remove', lambda q: _component(components.remove, q.get('name'))),
     (r'/api/llm', lambda q: llm.save(q)),
     (r'/api/llm/test', lambda q: llm.test()),
+    (r'/api/update', lambda q: update.check()),
     (r'/api/history/clear', lambda q: _forget([x['id'] for x in history.rows()])),
     (r'/api/history/([0-9a-f]{12})/delete', lambda q, i: _forget([i])),
 ]

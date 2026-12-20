@@ -10,10 +10,11 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from app import __main__ as start
-from app import components, local, server, service, window
+from app import components, local, server, service, update, window
 from app.server import make_server
 from app.tests.test_app import _home
 
@@ -134,6 +135,66 @@ class 端口(临时目录):
         p.communicate(b'\n')
         self.assertFalse(local.alive(p.pid))                                           # 已经结束：记号是上次意外退出留下的
         self.assertIsNone(local.running())
+
+
+class 检查更新(临时目录):
+    """用本机的假 GitHub，不联网"""
+    def setUp(self):
+        super().setUp()
+        test = self
+        test.seen = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                test.seen.append((self.path, self.headers['User-Agent']))
+                self.send_response(test.code)
+                if test.to:
+                    self.send_header('Location', test.to)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        s = ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        self.repo = f'http://127.0.0.1:{s.server_address[1]}/x/y'
+        for p in (mock.patch.object(update, 'REPO', self.repo), mock.patch.object(update, '__version__', '0.9.0'),
+                  mock.patch.object(update.urllib.request, 'getproxies', return_value={})):      # 本机设了代理时也不走它
+            p.start()
+            self.addCleanup(p.stop)
+        self.port = self.serve()
+
+    def click(self, code, to):
+        self.code, self.to = code, to
+        return self.ask(self.port, 'POST', '/api/update', {})
+
+    def test_比较版本号(self):
+        for tag, newer in (('v0.10.0', True), ('v1.0', True), ('v0.9.1', True), ('v0.9.0', False), ('v0.8.9', False)):      # 0.10 比 0.9 新，不能按文字比
+            code, r = self.click(302, f'{self.repo}/releases/tag/{tag}')
+            self.assertEqual((code, r['latest'], r['newer'], r['url']), (200, tag[1:], newer, self.repo + '/releases/latest'), tag)
+        self.assertEqual(set(self.seen), {('/x/y/releases/latest', 'WhyDiscard')})                                             # 只问这一个地址，不打开跳转后的页面
+
+    def test_读不到版本号时照实说(self):
+        for code, to in ((302, self.repo + '/releases'), (404, None), (200, None), (500, None), (302, self.repo + '/releases/tag/beta')):
+            status, r = self.click(code, to)
+            self.assertEqual(status, 400)
+            self.assertIn('没有读到', r['error'])
+
+    def test_连不上时照实说(self):
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        with mock.patch.object(update, 'REPO', f'http://127.0.0.1:{port}/x/y'):
+            status, r = self.click(302, None)
+        self.assertEqual(status, 400)
+        self.assertIn('连不上 GitHub', r['error'])
+
+    def test_不点就不联网(self):
+        self.assertEqual(self.ask(self.port, 'GET', '/api/about')[0], 200)
+        self.assertEqual(self.ask(self.port, 'GET', '/api/update')[0], 404)
+        self.assertEqual(self.seen, [])
 
 
 class 组件(临时目录):

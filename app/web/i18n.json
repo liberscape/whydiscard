@@ -882,7 +882,6 @@
  "打开牌谱时": ["When a log opens", "牌譜を開いたとき"],
  "列出先看哪几手": ["Suggest where to start", "最初に見る局面を表示"],
  "停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去": ["On steps where you have no decision, lists the three decisions that differ most from the AI on the right. Click to jump", "自分の選択がない場面で、AI との差が最も大きい三つの局面を右側に表示します。クリックで移動"],
- "发布页（新版本）": ["Releases (new versions)", "リリース（新しいバージョン）"],
  "役种没有算出来：按手牌算的点数和牌谱里的对不上。": ["Yaku not shown: the points worked out from the hand do not match the log.", "役を表示できません。手牌から計算した点数が牌譜と一致しませんでした。"],
  "这份牌谱没有记里宝牌，张数是从点数反推的；满贯以上多一番点数也一样，只能推出范围。": ["This log does not record ura dora, so the count is inferred from the points. From mangan up, an extra han may not change the points, so only a range can be given.", "この牌譜には裏ドラの記録がないため、枚数は点数から逆算しています。満貫以上では1翻増えても点数が同じことがあり、範囲しか分かりません。"],
  "{n} 番": ["{n} han", "{n}翻"],
@@ -953,5 +952,13 @@
  "{ai} 对每个选择的倾向。不是胜率，也不是得点。": ["How strongly {ai} leans toward each choice. Not a win rate, and not points.", "{ai} が各選択肢をどれだけ選びたいかを表します。勝率でも得点でもありません。"],
  "{ai} 的原始输出，只能在同一手里互相比较。": ["Raw output of {ai}. Only comparable within the same decision.", "{ai} の出力そのままの値。同じ一手の中でのみ比較できます。"],
  "AI 输出的原始数值，只能在同一个 AI、同一手里互相比较": ["Raw numbers from the AI. Only comparable within the same AI and the same decision", "AI が出力したそのままの値。同じ AI、同じ一手の中でのみ比較できます"],
- "下载页打不开？它在海外网站 Hugging Face 上，有的地区要用网络代理才能打开。": ["Page won't open? Some regions need a proxy to reach Hugging Face.", "ページが開けない場合：地域によっては、Hugging Face の表示にプロキシが必要です。"]
+ "下载页打不开？它在海外网站 Hugging Face 上，有的地区要用网络代理才能打开。": ["Page won't open? Some regions need a proxy to reach Hugging Face.", "ページが開けない場合：地域によっては、Hugging Face の表示にプロキシが必要です。"],
+ "发布页": ["Releases", "リリースページ"],
+ "检查更新": ["Check for updates", "更新を確認"],
+ "点了才会连接 GitHub 查一次，平时不会自动检查": ["Contacts GitHub once, only when you click. Never checks on its own", "押したときだけ GitHub に一度接続します。自動では確認しません"],
+ "有新版本 {v}": ["Version {v} is available", "新しいバージョン {v} があります"],
+ "打开下载页": ["Open the download page", "ダウンロードページを開く"],
+ "已经是最新版本": ["You have the latest version", "最新バージョンです"],
+ "连不上 GitHub，没法检查。请检查网络或代理，或者稍后再试。": ["Could not reach GitHub. Check your network or proxy, or try again later.", "GitHub に接続できず、確認できませんでした。ネットワークやプロキシを確認するか、しばらくしてからもう一度お試しください。"],
+ "没有读到最新的版本号，请打开发布页看一下。": ["Could not read the latest version number. Please check the releases page.", "最新のバージョン番号を読み取れませんでした。リリースページをご覧ください。"]
 }
