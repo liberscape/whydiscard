@@ -245,4 +245,4 @@ function safer(v, l, tile, keep, most = 3) {
   }
   return { who: who.map(k => REL[(k - l + 4) % 4]), all };
 }
-module.exports = { factors, apply, danger, safer, REL };
+module.exports = { factors, apply, danger, safer, REL, rng };

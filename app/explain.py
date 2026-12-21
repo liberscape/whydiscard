@@ -21,11 +21,11 @@ REWRITES = 2                               # 结论最多退回重写几次
 TILE_NAMES = {**{f'{n}{s}': T('{n}' + c, n=str(n)) for s, c in zip('mps', '万饼索') for n in range(1, 10)},
               **{f'5{s}r': T('赤{n}' + c, n='5') for s, c in zip('mps', '万饼索')},
               **{k: T(v) for k, v in zip('ESWNPFC', ('东#风', '南#风', '西#风', '北#风', '白#牌', '发#牌', '中#牌'))}}
-ACTIONS = {k: T(v) for k, v in {'reach': '立直', 'chi_low': '吃', 'chi_mid': '吃', 'chi_high': '吃', 'pon': '碰', 'kan': '杠', 'hora': '和', 'ryukyoku': '九种九牌', 'pass': '不鸣'}.items()}
+ACTIONS = {k: T(v) for k, v in {'reach': '立直', 'chi_low': '吃', 'chi_mid': '吃', 'chi_high': '吃', 'pon': '碰', 'kan': '杠', 'hora': '和', 'ryukyoku': '九种九牌', 'pass': '不鸣', 'kita': '拔北'}.items()}
 _key = lambda x: re.sub(r'\s', '', str(x)).lower()
 # LLM 用三种语言中任一种写的牌名、座位、要素名，都能读回内部写法
 _TILES = {_key(v.to(c)): k for k, v in TILE_NAMES.items() for c in LANGS} | {'東': 'E', '發': 'F', '赤五万': '5mr', '赤五饼': '5pr', '赤五索': '5sr'}
-_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '手里的宝牌')}
+_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '手里的宝牌', '自己拔的北', '立直家拔的北')}
 
 
 def tile_name(t):
@@ -53,20 +53,21 @@ def _edit_in(e):
     """把 LLM 写的牌名、座位、要素名换成引擎用的写法，只保留认识的字段"""
     if not isinstance(e, dict):
         raise UserError(T('每个改动都要写成对象'))
-    out = {k: e[k] for k in ('op', 'who', 'index', 'values', 'names') if k in e}
+    out = {k: e[k] for k in ('op', 'who', 'index', 'values', 'names', 'count') if k in e}
     if isinstance(out.get('names'), str):
         out['names'] = [out['names']]
     if isinstance(out.get('names'), list):
         out['names'] = [_TERMS.get(_key(x), str(x)) for x in out['names']]
     if 'who' in out:
         out['who'] = _TERMS.get(_key(out['who']), str(out['who']))
-    if str(out.get('index', '')).isdecimal():
-        out['index'] = int(out['index'])
+    for k in ('index', 'count'):
+        if str(out.get(k, '')).isdecimal():
+            out[k] = int(out[k])
     out.update({k: _tile_in(str(e[k])) for k in ('from', 'to', 'indicator') if k in e})
     return out
 
 
-def describe(e):
+def describe(e, players=4):
     op, t = e.get('op'), lambda k: tile_name(str(e.get(k, '')))
     if op == 'strip':
         return T('去掉{names}', names=join(T(str(x)) for x in e.get('names') or []))
@@ -79,7 +80,9 @@ def describe(e):
         return T('{who}牌河第 {n} 张换成 {tile}', who=T(str(e.get('who'))), n=n + 1 if isinstance(n, int) else n, tile=t('to'))
     if op == 'dora':
         return T('宝牌指示牌换成 {tile}', tile=t('indicator'))
-    return {'unriichi': T('去掉{who}立直', who=T(str(e.get('who')))), 'flat_scores': T('四家点数拉平'), 'round_start': T('挪到本场风第 1 局')}.get(op, str(op))
+    if op == 'kita':
+        return T('{who}拔北改成 {n} 次', who=T(str(e.get('who'))), n=e.get('count'))
+    return {'unriichi': T('去掉{who}立直', who=T(str(e.get('who')))), 'flat_scores': T('三家点数拉平') if players == 3 else T('四家点数拉平'), 'round_start': T('挪到本场风第 1 局')}.get(op, str(op))
 
 
 def sides(d):
@@ -112,14 +115,20 @@ def build_facts(d, indexed):
     def side(x):
         who, side_ = [T(n) for n, on in (('玩家打的', d['actual'] in x), ('AI 首选', d['best'] in x)) if on], join(say(k, d) for k in x)
         return T('{side}（{who}）', side=side_, who=join(who, '，也是')) if who else side_
+    def deciding(x):
+        who, tile = T(x['who']), tile_name(x['t'])
+        if x.get('by') == 'kita':
+            return T('{who}拔北，要不要和', who=who)
+        return T('{who}加杠 {tile}，要不要和', who=who, tile=tile) if x.get('by') else T('{who}刚打出 {tile}，要不要鸣或和', who=who, tile=tile)
+    sanma = d['players'] == 3
     shown = [c for i, c in enumerate(d['candidates']) if i < 6 or c['act'] == d['actual']]
     facts = {
         '局面': {'局': T(d['name']), '巡目': d['turn'], '余牌': t['left'], '本场': t['honba'], '供托': t['kyotaku'], '宝牌': [tile_name(x) for x in t['dora']],
                  '宝牌指示牌': [tile_name(x) for x in t['indicators']]},
         '手牌': [tile_name(x) for x in t['hand']], **({'刚摸到': tile_name(t['drawn'])} if t['drawn'] else {}),
-        **({'正在决定': T('{who}刚打出 {tile}，要不要鸣或和', who=T(t['asked']['who']), tile=tile_name(t['asked']['t']))} if t['asked'] and not t['drawn'] else {}),
-        '四家': [{'谁': T(s['rel']), '自风': T(s['wind'] + '#风'), '亲家': s['dealer'], '点数': s['score'], '顺位': rank(s), '已立直': s['riichi'],
-                 '副露': [join((tile_name(x['t']) for x in m), ' ') for m in s['melds']], '牌河': river(s)} for s in t['seats']],
+        **({'正在决定': deciding(t['asked'])} if t['asked'] and not t['drawn'] else {}),
+        '三家' if sanma else '四家': [{'谁': T(s['rel']), '自风': T(s['wind'] + '#风'), '亲家': s['dealer'], '点数': s['score'], '顺位': rank(s), '已立直': s['riichi'],
+                 '副露': [join((tile_name(x['t']) for x in m), ' ') for m in s['melds']], **({'拔北次数': s['kita']} if sanma else {}), '牌河': river(s)} for s in t['seats']],
         '比较': {'A': side(a), 'B': side(b)},
         'AI 的倾向': [{'选择': say(c['act'], d), '倾向': f'{c["p"]:.0%}', **({'向听': c['calc']['xiangting'], '进张': c['calc']['accept'],
                      **({'危险度': c['calc']['danger']} if d['riichi'] else {})} if c['calc'] else {})} for c in shown],
@@ -285,7 +294,7 @@ class Job:
             if kind != '如果' and expect not in ('A', 'B'):
                 raise ValueError(T('“理由成立时”要写 A 或 B'))
             edits = [_edit_in(e) for e in x['改动']]
-            tests.append({'想弄清': str(x.get('想弄清', '')), 'edits': edits, 'name': join(map(describe, edits), '，'),
+            tests.append({'想弄清': str(x.get('想弄清', '')), 'edits': edits, 'name': join((describe(e, self.d['players']) for e in edits), '，'),
                           'expect': None if kind == '如果' else expect, 'guess': {'方向': way, '大小': size}})
         return {'类型': kind, '理解': str(j.get('理解', '')), 'tests': tests, '没法检验的部分': str(j.get('没法检验的部分') or '')}
 
@@ -294,7 +303,7 @@ class Job:
         question = self._say(T('玩家没有写理由，请讲解这一手：你认为是什么让 AI 在这两边之间这样取舍？类型写“讲解”。') if self.mode == 'explain' else T('玩家说：{text}', text=self.text))
         earlier = [{'问': x['question'], '结论': x['text']} for x in self.analysis.answers.get(self.at, [])[-2:] if x['question']]
         before = f'{self._say(T("之前在这一手问过："))}\n{self._dump(earlier)}\n\n' if earlier else ''
-        messages = [self._system(prompts.fill(prompts.PLAN[self.lang], MAX=str(limit), AI=self.ai)),
+        messages = [self._system(prompts.plan(self.lang, self.d['players'], MAX=str(limit), AI=self.ai)),
                     {'role': 'user', 'content': f'{self._say(T("局面："))}\n{self._dump(build_facts(self.d, True))}\n\n{before}{question}'}]
         for again in range(2):
             text = self._chat(T('LLM 重写检验（上一次格式不对）') if again else T('LLM 提出检验并写下预测（还没看到任何重跑数值）'), messages)
@@ -381,7 +390,7 @@ class Job:
         self.stage = T('正在写结论')
         ask = T('玩家说：{text}', text=self.text) if self.text else T('玩家想听这一手的讲解。')
         rules = prompts.fill(prompts.WRITE[self.lang], AI=self.ai, VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
-        messages = [self._system(rules + more),
+        messages = [self._system(rules + more + (prompts.SANMA[self.lang] if self.d['players'] == 3 else '')),
                     {'role': 'user', 'content': f'{self._say(ask)}\n\n{self._say(T("事实："))}\n{self._dump(facts)}'}]
         known = {_key(render(x, c)) for x in names for c in LANGS}
         blocked = 0

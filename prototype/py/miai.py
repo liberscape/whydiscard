@@ -22,7 +22,7 @@ from mortal_net import ACT
 from weights import WeightError, EngineError, mikiri_header
 
 DLL_NAMES = ('libmikiri_c.dll', 'libmikiri_c.so', 'libmikiri_c.dylib')
-TOP_K = 256                                   # 足够列出一手里全部合法动作（四麻一手很少超过 40 个）
+TOP_K = 256                                   # 足够列出一手里全部合法动作（一手很少超过 40 个）
 
 
 def workers():
@@ -110,9 +110,9 @@ def _chi(e):
     return 38 if x < p[0] else 40 if x > p[1] else 39
 
 
-def merge(cands):
-    """Miai 的候选 → (Mortal 46 个动作的 logit, 立直后切牌的 logit)。没有的动作是 -inf"""
-    L, R = np.full(46, -np.inf), np.full(46, -np.inf)
+def merge(cands, n=46):
+    """Miai 的候选 → (Mortal 编号的各动作的 logit, 立直后切牌的 logit)。没有的动作是 -inf。n：四人 46 个动作，三人多一个拔北"""
+    L, R = np.full(n, -np.inf), np.full(n, -np.inf)
     for c in cands:
         m, x = c['mjai'], float(c['logit'])
         t = m.get('type')
@@ -125,9 +125,9 @@ def merge(cands):
         elif t == 'chi':
             k = _chi(m)
         else:
-            k = {'pon': 41, 'daiminkan': 42, 'ankan': 42, 'kakan': 42, 'hora': 43, 'ryukyoku': 44, 'none': 45}.get(t)
+            k = {'pon': 41, 'daiminkan': 42, 'ankan': 42, 'kakan': 42, 'hora': 43, 'ryukyoku': 44, 'none': 45, 'kita': 46}.get(t)
             if k is None:
-                continue                                      # 四麻里没有别的动作；万一出现就不计入
+                continue                                      # 没有别的动作；万一出现就不计入
         L[k] = np.logaddexp(L[k], x)
     return L, R
 
@@ -141,17 +141,22 @@ class Miai:
         info = header(path)
         if not info:
             raise WeightError('不是 Mikiri 格式的模型')
-        if (info.get('riichi') or {}).get('players') != 4:
-            raise WeightError('这是三人麻将的模型，本软件只分析四人麻将')
+        self.players = (info.get('riichi') or {}).get('players')
+        if self.players not in (3, 4):
+            raise WeightError('不支持这个人数的麻将模型')
+        self.n = 46
+        if self.players == 3:
+            import sanma
+            self.n, self.swaps = sanma.N, sanma.SWAPS
         self.path, self.info = path, {'release': info.get('release'), 'encoding': info.get('encoding')}
         self.lib = Library.get(dll)
-        if bot not in self.lib.bots(4):
+        if bot not in self.lib.bots(self.players):
             raise WeightError('Mikiri 没有名为 {bot} 的顺位设定', bot=bot)
         self.bot, self.east = bot, bool(east)
         self.model = self.lib.lib.mikiri_model_load_file(os.path.abspath(path).encode('utf-8'))
         if not self.model:
             raise WeightError('Mikiri 读不了这个模型：{e}', e=self.lib.error())
-        self.gpu = _Gpu(gpu['python'], dll, path, bot, self.east) if gpu else None
+        self.gpu = _Gpu(gpu['python'], dll, path, bot, self.east, self.players) if gpu else None
         self.fallback = None                     # 显卡那边出错退回 CPU 时的原因（给过程记录看）
 
     def close(self):
@@ -175,7 +180,7 @@ class Miai:
         return json.loads(out)
 
     def _walk(self, seat, ev, stops):
-        """从头喂一局，在 stops（事件编号，升序）各处取 46 维 logit。宣布立直之后的“切哪张”用宣言前那一手的“立直并切 X”"""
+        """从头喂一局，在 stops（事件编号，升序）各处取各动作的 logit。宣布立直之后的“切哪张”用宣言前那一手的“立直并切 X”"""
         s = self._session(seat)
         try:
             out, start, R = [], 0, None
@@ -184,13 +189,13 @@ class Miai:
                 start = i + 1
                 e = ev[i]
                 if e.get('type') == 'reach' and e.get('actor') == seat:
-                    out.append(R if R is not None and np.isfinite(R).any() else np.full(46, np.nan))
+                    out.append(R if R is not None and np.isfinite(R).any() else np.full(self.n, np.nan))
                     R = None
                     continue
                 if not o.get('top_k'):
-                    out.append(np.full(46, np.nan))           # Miai 认为这里不用选
+                    out.append(np.full(self.n, np.nan))           # Miai 认为这里不用选
                     continue
-                L, R = merge(o['top_k'])
+                L, R = merge(o['top_k'], self.n)
                 out.append(L)
             return out
         finally:
@@ -213,11 +218,11 @@ class Miai:
             for i, x in zip(stops, row):
                 e = ev[i]
                 if e.get('type') == 'reach' and e.get('actor') == seat:
-                    res.append(R if R is not None and np.isfinite(R).any() else np.full(46, np.nan))
+                    res.append(R if R is not None and np.isfinite(R).any() else np.full(self.n, np.nan))
                     R = None
                     continue
                 if x is None:
-                    res.append(np.full(46, np.nan))
+                    res.append(np.full(self.n, np.nan))
                     continue
                 L = np.array([-np.inf if v is None else v for v in x['L']])
                 R = np.array([-np.inf if v is None else v for v in x['R']])
@@ -226,11 +231,11 @@ class Miai:
         return out
 
     def logits_at(self, P, points):
-        """P：prep 的结果；points：[(局, 事件号)]。返回 (n,46)；Miai 在某处没有给出选择时那一行是 nan"""
+        """P：prep 的结果；points：[(局, 事件号)]。返回 (n, 动作数)；Miai 在某处没有给出选择时那一行是 nan"""
         want = {}
         for k, (r, i) in enumerate(points):
             want.setdefault(r, []).append((i, k))
-        res = np.full((len(points), 46), np.nan)
+        res = np.full((len(points), self.n), np.nan)
         rounds = list(want)
         fast = self._gpu_walk([(P['rounds'][r]['id'], P['rounds'][r]['ev'], [i for i, _ in sorted(want[r])]) for r in rounds])
         if fast is not None:
@@ -267,15 +272,15 @@ class Miai:
             return self._walk(j['id'], ev, [len(ev) - 1])[0]
         with ThreadPoolExecutor(workers()) as ex:
             rows = list(ex.map(one, js))
-        return np.array([np.where(np.isnan(r), -np.inf, r) for r in rows]) if rows else np.zeros((0, 46))
+        return np.array([np.where(np.isnan(r), -np.inf, r) for r in rows]) if rows else np.zeros((0, self.n))
 
 
 class _Gpu:
     """显卡版 Miai 的工作进程（在 PyTorch 组件的 Python 里运行 prototype/miai_gpu/worker.py）"""
     WORKER = os.path.join(os.path.dirname(HERE), 'miai_gpu', 'worker.py')
 
-    def __init__(self, python, dll, model, bot, east=False):
-        self.cmd = [python, '-I', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot] + ['--east'] * bool(east)
+    def __init__(self, python, dll, model, bot, east=False, players=4):
+        self.cmd = [python, '-I', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot, '--players', str(players)] + ['--east'] * bool(east)
         self.p, self.info = None, {}
         self._lock = threading.Lock()
 

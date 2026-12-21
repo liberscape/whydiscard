@@ -75,6 +75,8 @@ def for_case(P, r, j):
     """改过条件的局面 j 要配的“前几局”。和原局面的差别有两种要跟着改：
     - 换了座位（剥离“自己是亲家”“接近终局”时整体挪座位）：前几局的座位也一起挪，各人还是各人的历史；
     - 换了局数（剥离“接近终局”时挪到更早的局）：只留在新局数之前的那些局，免得历史比当前还靠后"""
+    if P.get('players') == 3:
+        return []  # 三人麻将的 AI 都不看前几局
     pre = rotate(prefix(P, r), (j['id'] - P['rounds'][r]['id']) % 4)
     start = next((e for e in j['ev'] if e.get('type') == 'start_kyoku'), None)
     if start is None:

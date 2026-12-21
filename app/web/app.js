@@ -34,7 +34,8 @@ paint();
 const AIS = () => S.analysis?.ais || [];
 const multi = () => AIS().length > 1;
 const dot = (n, tip) => `<i class="dot c${n % 3}"${tip ? ` title="${esc(tip)}"` : ''}></i>`;
-const costText = (e, n) => (n > 1 ? T('同时用 {n} 个 AI。', { n }) : '') + T('预计：评估每一手的时间约为只用 Mortal 的 {a} 倍，攻防难局的要素表约 {b} 倍（在后台继续算，可以先看别的）；内存最多多占约 {m} MB。', { a: e.decide, b: e.factor, m: e.memory });
+const three = () => S.analysis?.players === 3;                                // 正在看的是三人麻将
+const costText = (e, n, players) => (n > 1 ? T('同时用 {n} 个 AI。', { n }) : '') + T('预计：评估每一手的时间约为只用 {base} 的 {a} 倍，攻防难局的要素表约 {b} 倍（在后台继续算，可以先看别的）；内存最多多占约 {m} MB。', { base: players === 3 ? 'Hakugin' : 'Mortal', a: e.decide, b: e.factor, m: e.memory });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function api(path, body) {
@@ -60,41 +61,46 @@ async function welcome(error) {
     <p>${T('导入一份牌谱，看看哪几手值得回想，以及立直、点数、亲家、宝牌各自起了多大作用。')}</p>
     <div id="msg">${error ? notice(error) : ''}</div>
     <div id="setup"></div>
-    <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json"><b>${T('选择牌谱文件，或拖到这里')}</b><span class="quiet">${T('用本项目的雀魂脚本保存的 .json，四人麻将')}</span></label>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json"><b>${T('选择牌谱文件，或拖到这里')}</b><span class="quiet">${T('用本项目的雀魂脚本保存的 .json，四人、三人麻将都可以')}</span></label>
     <details class="howto"><summary>${T('怎么从雀魂保存牌谱')}</summary><ol>
       <li>${T('装浏览器扩展 {link}。在浏览器的扩展管理页打开它的“详细信息”，开启“允许运行用户脚本”（Edge 叫“允许用户脚本”）。不开启，脚本完全不会运行。', { link: '<a href="https://www.tampermonkey.net/" target="_blank" rel="noreferrer">Tampermonkey</a>' })}</li>
       <li>${T('点 {link}，会在默认浏览器里打开，在出现的页面点“安装”。Tampermonkey 装在别的浏览器里的话，把这个地址复制过去：{url}', { link: `<a href="majsoul_record_saver.user.js" target="_blank">${T('牌谱保存脚本')}</a>`, url: `<code>${location.origin}/majsoul_record_saver.user.js</code>` })}</li>
-      <li>${T('刷新雀魂网页，顶部出现绿色提示就说明脚本在运行。之后打开一份四人牌谱，会自动下载 .json，拖到上面的框里。')}</li></ol>
+      <li>${T('刷新雀魂网页，顶部出现绿色提示就说明脚本在运行。之后打开一份牌谱（四人、三人都可以），会自动下载 .json，拖到上面的框里。')}</li></ol>
       <p class="note">${T('脚本只读取你自己打开的牌谱，不向服务器多发请求。雀魂官方未必认可，可能有账号风险。国服已实测；国际服和日服用同一套客户端，还没有试过。')}</p></details>
     <p class="quiet ai-line" id="ai-line"></p>
-    <div class="after" id="after"><button class="link" id="demo">${T('没有牌谱？先看示例')}</button><span class="quiet">${T('牌谱只在这台电脑上分析。向 LLM 提问时，才会把那一手的局面发给你自己填的服务商')}</span></div>
+    <div class="after" id="after"><span>${T('没有牌谱？先看示例')}${T('：')}<button class="link" id="demo">${T('四人麻将')}</button> <button class="link" id="demo3">${T('三人麻将')}</button></span><span class="quiet">${T('牌谱只在这台电脑上分析。向 LLM 提问时，才会把那一手的局面发给你自己填的服务商')}</span></div>
     <section class="past" id="past"></section>
   </section>`;
   api('history').then(x => pastList(x), () => {});
   const drop = $('drop');
   $('file').onchange = e => e.target.files[0] && load(e.target.files[0]);
-  $('demo').onclick = () => inspect({ demo: true });
+  $('demo').onclick = () => inspect({ demo: '4p' });
+  $('demo3').onclick = () => inspect({ demo: '3p' });
   for (const n of ['dragover', 'dragleave', 'drop']) drop.addEventListener(n, e => { e.preventDefault(); drop.classList.toggle('over', n === 'dragover'); });
   drop.addEventListener('drop', e => e.dataTransfer.files[0] && load(e.dataTransfer.files[0]));
   const st = await api('status').catch(e => ({ problem: e.message }));
   if (!$('setup')) return;
   if (st.problem) $('msg').innerHTML = notice(st.problem);
-  if (st.setup) setupGuide(st.setup);
+  if (st.setup) setupGuide(st.setup, st.setup_3p);
   api('ais').then(aiLine, () => {});
 }
 const abroad = () => T('下载页打不开？它在海外网站 Hugging Face 上，有的地区要用网络代理才能打开。');
-/** 第一次打开：还没有能用的 AI，引导使用者去原页面下载权重，再选进来。放好之前导入不了牌谱，先收起来 */
-function setupGuide(x) {
-  $('drop').hidden = $('after').hidden = true;
+/** 第一次打开：还没有能用的 AI，引导使用者去原页面下载权重，再选进来。放好之前导入不了牌谱，先收起来。
+ *  other：另一种人数的引导，可以换过去。done：放好以后做什么（导入到一半才发现缺 AI 时，接着导入） */
+function setupGuide(x, other, done) {
+  for (const id of ['drop', 'after']) if ($(id)) $(id).hidden = true;
+  const sanma = x.players === 3, p = { file: `<code>${esc(x.file)}</code>`, m: x.size_mb, link: `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${sanma ? T('Hakugin 的下载页') : T('Mortal 298k 的下载页')}</a>` };
   $('setup').innerHTML = `<section class="setup"><h2>${T('还差一步：放入 AI 的权重')}</h2>
-    <p>${T('分析要用日麻 AI 的权重文件。它由别人训练并公开，不能随本软件分发，需要你自己下载一次。')}</p>
-    <ol><li>${T('打开 {link}，点“Files and versions”，再点 {file} 右边的下载图标（约 {m} MB）。使用条件写在那一页。', { link: `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${T('Mortal 298k 的下载页')}</a>`, file: `<code>${esc(x.file)}</code>`, m: x.size_mb })}
-        <br><span class="quiet">${abroad()}</span></li>
+    <p>${sanma ? T('三人麻将要用专门的日麻 AI，推荐 Hakugin（白銀）。它由别人训练并公开，不能随本软件分发，需要你自己下载一次。') : T('分析要用日麻 AI 的权重文件。它由别人训练并公开，不能随本软件分发，需要你自己下载一次。')}</p>
+    <ol><li>${sanma ? T('打开 {link}，在页面里找到 {file}（约 {m} MB），点它下载。使用条件写在那个项目的说明里：可以用来个人学习和复盘，不能商用。', p) : T('打开 {link}，点“Files and versions”，再点 {file} 右边的下载图标（约 {m} MB）。使用条件写在那一页。', p)}
+        <br><span class="quiet">${sanma ? T('下载页打不开？它在海外网站 GitHub 上，有的地区要用网络代理才能打开。') : abroad()}</span></li>
       <li>${T('下载完成后，把文件拖到下面，或点一下选择它。')}</li></ol>
     <label class="drop small" id="wdrop"><input type="file" id="wfile" accept=".pth,.pt,.safetensors"><b>${T('放入权重文件')}</b><span class="quiet">${T('会复制到模型文件夹，并核对是否和原页面的一致')}</span></label>
     <div id="wmsg" role="status"></div>
-    <p class="note">${T('想用别的 AI，或想自己放文件：')}<button class="link" id="setup-ai">${T('打开“日麻 AI”设置')}</button></p></section>`;
+    <p class="note">${T('想用别的 AI，或想自己放文件：')}<button class="link" id="setup-ai">${T('打开“日麻 AI”设置')}</button></p>
+    ${other ? `<p class="note">${sanma ? T('想先分析四人麻将：') : T('想先分析三人麻将：')}<button class="link" id="setup-other">${sanma ? T('改放四人麻将的权重') : T('改放三人麻将的权重')}</button></p>` : ''}</section>`;
   $('setup-ai').onclick = () => showSettings('ai');
+  if (other) $('setup-other').onclick = () => setupGuide(other, x);
   const drop = $('wdrop');
   const put = async f => {
     if (!f || drop.classList.contains('busy-drop')) return;
@@ -103,6 +109,8 @@ function setupGuide(x) {
     $('wmsg').innerHTML = `<div class="pending"><i></i>${T('正在复制并核对，通常只要几秒')}</div>`;
     try {
       const e = await importWeights(f), bad = e.problem;
+      if (done && !bad && e.players === x.players) return done();
+      if (done) throw Error(bad ? T('已放入 {name}，但还不能用：{why}', { name: e.name, why: bad }) : sanma ? T('已放入 {name}，但它不能分析三人麻将。', { name: e.name }) : T('已放入 {name}，但它不能分析四人麻将。', { name: e.name }));
       await welcome(bad ? T('已放入 {name}，但还不能用：{why}', { name: e.name, why: bad }) : '');
       if (!bad && $('msg')) $('msg').innerHTML = `<div class="hint" role="status">${esc(e.known ? T('已放好 {name}，文件和原页面的一致。现在可以导入牌谱，或先看示例。', { name: e.name }) : T('已放好 {name}。本软件不认识这份权重，没法核对它是否完整，但可以用。', { name: e.name }))}</div>`;
     } catch (e) { if ($('wmsg')) { $('wmsg').innerHTML = notice(e.message); drop.classList.remove('busy-drop'); } }
@@ -126,7 +134,7 @@ function pastList(x, all) {
   const when = t => new Date(t * 1000).toLocaleString(document.documentElement.lang, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const row = i => {
     const name = i.names[i.seat];
-    const info = [T('第 {n} 位', { n: i.place }), T('{n} 点', { n: i.score }), T('{n} 局', { n: i.rounds }), i.total && T('{p}% 和 AI 一样', { p: Math.round(i.same / i.total * 100) }), i.asked && T('问过 {n} 次', { n: i.asked }), i.left && T('要素表还剩 {n} 项没算', { n: i.left })].filter(Boolean).join(' · ');
+    const info = [i.players === 3 && T('三人麻将'), T('第 {n} 位', { n: i.place }), T('{n} 点', { n: i.score }), T('{n} 局', { n: i.rounds }), i.total && T('{p}% 和 AI 一样', { p: Math.round(i.same / i.total * 100) }), i.asked && T('问过 {n} 次', { n: i.asked }), i.left && T('要素表还剩 {n} 项没算', { n: i.left })].filter(Boolean).join(' · ');
     return `<li><button class="open" data-open="${i.id}"><b>${esc(name || T('东1局坐{wind}', { wind: T('东南西北'[i.seat] + '#风') }))}</b><time title="${T('导入并分析的时间')}">${esc(when(i.time))}</time><small>${esc(info)}</small><small>${esc(i.ais.join(T('、')))}</small></button><button class="link quiet" data-forget="${i.id}">${T('删除')}</button></li>`;
   };
   const shown = all ? x.items : x.items.slice(0, 8);
@@ -154,7 +162,17 @@ const load = async f => inspect({ text: await f.text() });
 for (const n of ['dragover', 'drop']) addEventListener(n, e => e.preventDefault());   // 拖到框外也不要让窗口直接打开这个文件
 
 async function inspect(source) {
-  try { pickSeat(await api('inspect', source), source); } catch (e) { welcome(e.message); }
+  try {
+    const x = await api('inspect', source);
+    if (x.setup) needAi(x, source); else pickSeat(x, source);
+  } catch (e) { welcome(e.message); }
+}
+/** 四人、三人麻将的 AI 不通用：缺了能分析这份牌谱的，先放进来再接着导入 */
+function needAi(info, source) {
+  S.view = () => needAi(info, source);
+  main.innerHTML = `<section class="welcome"><h1>${info.players === 3 ? T('这份是三人麻将的牌谱') : T('这份是四人麻将的牌谱')}</h1><div id="setup"></div><p><button class="link" id="back">${T('回到主页')}</button></p></section>`;
+  $('back').onclick = () => welcome();
+  setupGuide(info.setup, null, () => inspect(source));
 }
 
 function pickSeat(info, source) {
@@ -164,20 +182,18 @@ function pickSeat(info, source) {
       <div class="seats-pick">${info.names.map((n, i) => `<button data-seat="${i}"><small>${T('东1局坐{wind}', { wind: T('东南西北'[i] + '#风') })}</small>${esc(n || T('（没有昵称）'))}</button>`).join('')}</div>
       <button class="link" id="back">${T('回到主页')}</button></section>`;
   $('back').onclick = () => welcome();
-  main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => analyze(+b.dataset.seat));
+  main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => runAnalysis(() => api('analyses', { ...S.pending, seat: +b.dataset.seat, remember: set.remember }), info.players));
 }
 
-const analyze = seat => runAnalysis(() => api('analyses', { ...S.pending, seat, remember: set.remember }));
-
 /** 分析要等一会儿：显示做到哪一步；用了几个 AI 或较慢的 AI 时，说一句大概要多久 */
-async function runAnalysis(start) {
+async function runAnalysis(start, players) {
   stopPlay();
   let x = null;
   try { x = await api('ais'); } catch { /* 只影响提示 */ }
-  const chosen = x ? x.selected.map(id => x.entries.find(e => e.id === id)).filter(Boolean) : [];
+  const g = x?.groups.find(v => v.players === players), chosen = g ? g.selected.map(id => x.entries.find(e => e.id === id)).filter(Boolean) : [];
   const slow = chosen.length > 1 || chosen.some(e => (e.cost || x.cost[e.kind] || {}).decide > 1);
   S.analysis = S.hand = null;
-  S.view = () => { main.innerHTML = `<div class="busy" role="status"><i></i>${slow ? T('正在分析') : T('正在分析，通常十秒左右，慢一些的电脑会更久')}<span class="more" id="progress"></span>${slow ? `<span class="more">${esc(costText(x.estimate, chosen.length))}</span>` : ''}</div>`; };
+  S.view = () => { main.innerHTML = `<div class="busy" role="status"><i></i>${slow ? T('正在分析') : T('正在分析，通常十秒左右，慢一些的电脑会更久')}<span class="more" id="progress"></span>${slow ? `<span class="more">${esc(costText(g.estimate, chosen.length, players))}</span>` : ''}</div>`; };
   S.view();
   const timer = setInterval(() => api('progress').then(p => { if ($('progress')) $('progress').textContent = p.text || ''; }, () => {}), 700);
   try { review(await start()); } catch (e) { welcome(e.message); } finally { clearInterval(timer); }
@@ -188,8 +204,9 @@ async function runAnalysis(start) {
 // 决策（Mortal 评估过的选择）用 overview 里的 step 对到回放上；同一步可能有两个（要不要立直、立直时切哪张）。
 const isMistake = h => !h.same && h.p_best > set.best / 100 && h.p_actual < set.actual / 100;
 const isOpen = (r, e) => !!S.hand && S.hand.round === r && S.hand.event === e;
-const WHO = ['你', '下家', '对面', '上家'];
-const who = r => r == null ? '' : T(WHO[r]);
+// 各家按“相对你”排：四人是 你、下家、对面、上家，三人没有对面
+const who = r => r == null ? '' : T((three() ? ['你', '下家', '上家'] : ['你', '下家', '对面', '上家'])[r]);
+const placeOf = r => three() && r === 2 ? 3 : r;                               // 画在牌桌的哪一边：三人时上家仍在左边，对面空着
 const decsAt = (r, s) => S.decs.filter(h => h.round === r && h.step === s);
 const keyOf = h => `${h.round},${h.event}`;
 const posKey = (r, s) => r * 100000 + s;
@@ -210,7 +227,7 @@ function review(o, at) {
     getSelection()?.removeAllRanges();
     toggleHands();
   };
-  const cloth = (e, k) => {                                              // 点桌布：四家手牌和副露以外的地方
+  const cloth = (e, k) => {                                              // 点桌布：各家手牌和副露以外的地方
     if (!ACTIONS[k] || !S.pos || e.target.closest('.hand-row')) return;
     e.preventDefault();
     nav(k);
@@ -354,7 +371,7 @@ const ACTIONS = {
   'diff-': [() => T('上一处和 AI 不一致的选择'), 'Shift+ArrowLeft'], 'diff+': [() => T('下一处和 AI 不一致的选择'), 'Shift+ArrowRight'],
   'bad-': [() => T('上一处明显失误'), ''], 'bad+': [() => T('下一处明显失误'), ''],
   'hard-': [() => T('上一处攻防难局'), ''], 'hard+': [() => T('下一处攻防难局'), ''],
-  play: [() => T('开始或暂停自动播放'), 'Space'], hands: [() => T('显示或隐藏其他三家的手牌'), ''], timeline: [() => T('显示或隐藏时间轴'), ''],
+  play: [() => T('开始或暂停自动播放'), 'Space'], hands: [() => T('显示或隐藏别家的手牌'), ''], timeline: [() => T('显示或隐藏时间轴'), ''],
 };
 
 function togglePlay() {
@@ -427,6 +444,7 @@ function describe(w) {
     case 'minkan': return T('{who}明杠 {tile}', p);
     case 'ankan': return T('{who}暗杠 {tile}', p);
     case 'kakan': return T('{who}加杠 {tile}', p);
+    case 'kita': return T('{who}拔北', p);
     case 'kaigang': return T('翻开新的宝牌指示牌 {tile}', p);
     default: return '';
   }
@@ -447,7 +465,9 @@ function renderStatus(rd, step) {
 
 const meld = m => `<span class="meld">${m.map(x => tile(x.back ? 'back' : x.t, x.rot ? 'side' : '')).join('')}</span>`;
 const NEXT = { 9: 1, E: 'S', S: 'W', W: 'N', N: 'E', P: 'F', F: 'C', C: 'P' };
-const doraOf = t => t.length === 1 ? NEXT[t] : (NEXT[+t[0]] || +t[0] + 1) + t[1];
+const doraOf = t => t === '1m' && three() ? '9m' : t.length === 1 ? NEXT[t] : (NEXT[+t[0]] || +t[0] + 1) + t[1];
+/** 拔出来的北，和副露放在一起 */
+const kitaOf = s => s.kita ? `<span class="meld kita" title="${T('拔北 {n} 张', { n: s.kita })}">${tile('N').repeat(s.kita)}</span>` : '';
 
 function renderBoard() {
   const { round, step } = S.pos, rd = S.rd[round], end = step >= rd.steps.length;
@@ -467,9 +487,9 @@ function renderBoard() {
     const won = wins.some(v => v.who === r && v.tsumo);
     return s.hand.map(x => tile(x)).join('') + (s.drawn ? tile(s.drawn, 'drawn ' + (won ? 'win' : ''), won ? T('，和了牌') : T('，刚摸到')) : '') + winTile(r);
   };
-  const seat = (s, r) => `<div class="seat r${r}"><div class="river">${river(s, r)}</div>${r ? `<div class="hand-row"><span class="hand">${handTiles(s, r)}</span><span class="melds">${s.melds.map(meld).join('')}</span></div>` : ''}</div>`;
+  const seat = (s, r) => `<div class="seat r${placeOf(r)}"><div class="river">${river(s, r)}</div>${r ? `<div class="hand-row"><span class="hand">${handTiles(s, r)}</span><span class="melds">${kitaOf(s)}${s.melds.map(meld).join('')}</span></div>` : ''}</div>`;
   const scores = end ? rd.end.scores : snap.seats.map(s => s.score);
-  const pinfo = (s, r) => { const st = rd.seats[r]; return `<span class="p p${r}${st.dealer ? ' dealer' : ''}" title="${st.dealer ? T('{who}（亲家）', { who: who(r) }) : who(r)}"><em>${T(st.wind + '#风')}</em>${scores[r]}${s.riichi ? `<mark>${T('立直')}</mark>` : ''}</span>`; };
+  const pinfo = (s, r) => { const st = rd.seats[r]; return `<span class="p p${placeOf(r)}${st.dealer ? ' dealer' : ''}" title="${st.dealer ? T('{who}（亲家）', { who: who(r) }) : who(r)}"><em>${T(st.wind + '#风')}</em>${scores[r]}${s.riichi ? `<mark>${T('立直')}</mark>` : ''}</span>`; };
   $('board').innerHTML = `<div class="table">${snap.seats.map(seat).join('')}
       <div class="center"><div class="mid"><b>${T(rd.round)}</b><small>${T('{n} 本场', { n: rd.honba })}${snap.kyotaku ? `<span class="dot"> · </span><span>${T('供托 {n}', { n: snap.kyotaku })}</span>` : ''}</small>
         <div class="indicators" title="${T('宝牌指示牌。宝牌是 {tiles}', { tiles: snap.indicators.map(x => label(doraOf(x.slice(0, 2)))).join(T('、')) })}">${snap.indicators.map(x => tile(x, '', T('，宝牌指示牌'))).join('')}</div><small>${T('余 {n} 张', { n: snap.left })}</small></div>${snap.seats.map(pinfo).join('')}</div></div>`;
@@ -499,7 +519,7 @@ function renderMine(me, d, next, { won, tail = '' }) {
   const others = !d || !(set.own || boxes.some(Boolean) || bars.some(Boolean)) ? [] : d.candidates.filter(c => !isTile(c.act) && (c.act === d.actual || bests.includes(c.act) || (c.by || [c.p]).some(p => p >= .01)));
   const key = (cls, text) => `<span><i class="${cls}"></i>${text}</span>`;
   const ais = names.map((x, k) => boxes[k] || bars[k] ? key(`key c${k % 3}`, esc(x)) : '').join('');
-  $('mine').innerHTML = `<div class="myhand ${bars.some(Boolean) ? '' : 'flat'}">${all}${tail}${me.melds.map(meld).join('')}${others.length ? `<span class="acts">${others.map(c => slot(c, actIn(d, c.act))).join('')}</span>` : ''}</div>
+  $('mine').innerHTML = `<div class="myhand ${bars.some(Boolean) ? '' : 'flat'}">${all}${tail}${me.melds.map(meld).join('')}${kitaOf(me)}${others.length ? `<span class="acts">${others.map(c => slot(c, actIn(d, c.act))).join('')}</span>` : ''}</div>
     <p class="legend">${d ? (set.own ? key('key own', T('你打的')) : '') + ais + (bars.some(Boolean) ? `<span>${T('柱子越高越想打')}</span>` : '') : ''}${key('last', T('刚打出的牌'))}<span>${T('变暗的牌是摸切')}</span></p>`;
   $('mine').querySelectorAll('[data-tip]').forEach(bindTip);
 }
@@ -739,7 +759,7 @@ function renderIdle(rd, step) {
   const jumpBtn = k => { const n = S.decs.filter(KINDS[k].test).length; return `<button class="ghost" data-kind="${k}" ${n ? '' : 'disabled'}>${KINDS[k].name()} <span class="num">${n}</span></button>`; };
   const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3>${yakuList(rd.end)}<table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table></div>` : '';
-  const east = o.east && set.east ? `<p class="hint">${eastBlind() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
+  const east = o.east && set.east ? `<p class="hint">${eastBlind() ? three() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 2、东 3 局尤其明显。', { ai: esc(eastBlind()) }) : T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
   $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
@@ -811,7 +831,7 @@ function candidateCardMulti(d) {
     <td><div class="multi">${c.by.map((p, k) => `<span class="c${k % 3}" title="${esc(`${names[k]}${T('：')}${p == null ? '—' : pct(p)}`)}"><span class="meter"><i style="width:${(p || 0) * 100}%"></i></span><span class="pct">${p == null ? '—' : pct(p)}</span></span>`).join('')}</div></td>
     ${set.raw ? `<td><span class="raws">${c.raw.map(v => `<span>${raw(v)}</span>`).join('')}</span></td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && d.riichi ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
   return `<div class="card" data-card="cand"><h3>${T('AI 怎么看这几个选择')}</h3>${aiLegend()}<table class="cand many"><thead><tr><th>${T('选择')}</th>
-      <th data-tip="${T('各 AI 的选择倾向：Mortal 由它的评分换算，Miai 是它直接给出的概率。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('各 AI 的原始输出（Mortal 是 Q 值，Miai 是 logit），只能在同一个 AI、同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
+      <th data-tip="${T('各 AI 的选择倾向：Mortal 由它的评分换算，Miai 是它直接给出的概率。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${three() ? T('各 AI 的原始输出（Hakugin 是 Q 值 ÷ 0.2，Miai 是 logit），只能在同一个 AI、同一手里互相比较。') : T('各 AI 的原始输出（Mortal 是 Q 值，Miai 是 logit），只能在同一个 AI、同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
       ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && d.riichi ? `<th data-tip="${T('只看现物、筋和字牌枚数的简单估计，不含读牌。')}">${T('危险度')}</th>` : ''}</tr></thead>
     <tbody>${keep.map(row).join('')}</tbody></table>
     ${rest.length ? `<p class="note">${T('另有 {n} 个选择，主 AI 的倾向合计 {p}', { n: rest.length, p: esc(pct(rest.reduce((s, c) => s + c.p, 0))) })}</p>` : ''}${facts(d)}</div>`;
@@ -837,8 +857,11 @@ function facts(d) {
 
 // ---------- 要素表 ----------
 const WHAT = {
-  点数状况: () => T('四家点数如果相同'), 接近终局: () => T('如果还在本场风的第 1 局'), 自己是亲家: () => T('亲家如果是别人'), 立直家是亲家: () => T('立直的那家如果不是亲家'), 手里的宝牌: () => T('手里如果没有宝牌和赤 5'),
+  点数状况: () => three() ? T('三家点数如果相同') : T('四家点数如果相同'), 接近终局: () => T('如果还在本场风的第 1 局'), 自己是亲家: () => T('亲家如果是别人'), 立直家是亲家: () => T('立直的那家如果不是亲家'), 手里的宝牌: () => T('手里如果没有宝牌和赤 5'),
+  自己拔的北: () => T('你如果没有拔北'), 立直家拔的北: () => T('立直的那家如果没有拔北'),
 };
+/** 合计那一行的说明 */
+const noiseTip = n => three() ? T('原局面下两边的评分差。同一局面换成等价的牌重跑（比如 1 万和 9 万对调），数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) }) : T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) });
 const what = name => WHAT[name] ? WHAT[name]() : /立直$/.test(name) ? T('{who}如果没有立直', { who: T(name.slice(0, 2)) }) : T('去掉这一项');
 const sideSay = (d, s) => s.length === 1 ? sayIn(d, s[0]) : T('打 {tile}', { tile: s.map(label).join(T('、')) });
 /** 两边的名字 [a, b]。只有别家立直、两边危险度差得多时才说“进攻 / 防守” */
@@ -1020,7 +1043,7 @@ function factorOne(d, f) {
     <div class="bars"><div class="axis"><span></span><span class="ends"><span><i></i>${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })}<i class="pos"></i></span></span><span></span></div>
     ${row(rowName(f), f.base, baseTip(f))}
     ${f.items.map(x => row(T(x.name), x.value, tipOf(x), x.clear ? '' : 'faint')).join('')}
-    ${row(T('合计'), f.total, T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: f.noise.toFixed(2) }), 'sum', f.noise)}</div>
+    ${row(T('合计'), f.total, noiseTip(f.noise), 'sum', f.noise)}</div>
     ${premiseNote(f)}<p class="note">${T('灰带以内（±0.5）影响不明显。各项会互相影响，所以不写成百分比。')}</p>
     ${set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }
@@ -1044,7 +1067,7 @@ function factorMulti(d, f) {
       <span class="plot many" style="--band-w:${share ? 0 : w(f.clear)}%">${by.map((x, k) => ok[k] ? lane(k, show(x, key), Math.abs(raw(x, key)) < f.clear) : '<span class="lane"></span>').join('')}</span>
       <span class="vals">${by.map((x, k) => `<span class="${ok[k] && Math.abs(raw(x, key)) < f.clear ? 'faint' : ''}">${ok[k] ? fmt(show(x, key)) : gone(k)}</span>`).join('')}</span></div>`;
   };
-  const total = share ? '' : `<div class="bar-row many sum" tabindex="0" data-tip="${esc(T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: f.noise.toFixed(2) }))}"><span class="name">${T('合计')}</span>
+  const total = share ? '' : `<div class="bar-row many sum" tabindex="0" data-tip="${esc(noiseTip(f.noise))}"><span class="name">${T('合计')}</span>
       <span class="plot many" style="--band-w:${w(f.clear)}%">${by.map((x, k) => ok[k] ? lane(k, x.total, false, x.noise) : '<span class="lane"></span>').join('')}</span>
       <span class="vals">${by.map((x, k) => `<span>${ok[k] ? signed(x.total) : gone(k)}</span>`).join('')}</span></div>`;
   const line = (x, k) => {
@@ -1138,21 +1161,24 @@ async function ask(d, mode, text) {
 
 // ---------- 手动改条件重跑（高级，默认关闭） ----------
 const pick = (name, xs, show = x => x, chosen) => `<select name="${name}">${xs.map(x => `<option value="${x}"${x === chosen ? ' selected' : ''}>${show(x)}</option>`).join('')}</select>`;
+const swappable = () => three() ? TILES.filter(t => !/^([2-8]m|5mr)$/.test(t)) : TILES;                        // 三人麻将没有 2～8 万
+const flatName = () => three() ? T('三家点数拉平') : T('四家点数拉平');
 // 每种改动：[名称, 参数控件, 从控件取参数, 写成一句话]
 const OPS = {
   unriichi: [() => T('去掉某家立直'), d => pick('who', d.table.seats.filter((s, i) => i && s.riichi).map(s => s.rel), x => T(x)), v => ({ who: v('who') }), e => T('去掉{who}立直', { who: T(e.who) })],
-  flat_scores: [() => T('四家点数拉平'), () => '', () => ({}), () => T('四家点数拉平')],
+  flat_scores: [flatName, () => '', () => ({}), flatName],
   round_start: [() => T('挪到本场风第 1 局'), () => '', () => ({}), () => T('挪到本场风第 1 局')],
-  scores: [() => T('改四家点数'), d => d.table.startScores.map((s, i) => `<label>${T(d.table.seats[i].rel)} <input type="number" step="100" name="s${i}" value="${s}"></label>`).join(''), v => ({ values: [0, 1, 2, 3].map(i => +v('s' + i)) }), e => T('开局点数改成 {values}', { values: e.values.join(' / ') })],
-  hand: [() => T('换手里一张牌'), d => `${pick('from', [...new Set([...d.table.hand, d.table.drawn].filter(Boolean))], label)} ${T('换成')} ${pick('to', TILES, label)}`, v => ({ from: v('from'), to: v('to') }), e => T('手里的 {a} 换成 {b}', { a: label(e.from), b: label(e.to) })],
-  river: [() => T('换牌河里一张牌'), d => `${pick('at', d.table.seats.flatMap((s, i) => i ? s.river.map((x, n) => `${s.rel}|${n}|${x.t}`) : []), x => { const [r, n, t] = x.split('|'); return T('{who}第 {n} 张 {tile}', { who: T(r), n: +n + 1, tile: label(t) }); })} ${T('换成')} ${pick('to', TILES, label)}`, v => ({ who: v('at').split('|')[0], index: +v('at').split('|')[1], to: v('to') }), e => T('{who}牌河第 {n} 张换成 {tile}', { who: T(e.who), n: e.index + 1, tile: label(e.to) })],
-  dora: [() => T('换宝牌指示牌'), () => `${T('指示牌改成')} ${pick('indicator', TILES, label)}`, v => ({ indicator: v('indicator') }), e => T('宝牌指示牌换成 {tile}', { tile: label(e.indicator) })],
+  scores: [() => T('改各家点数'), d => d.table.startScores.map((s, i) => `<label>${T(d.table.seats[i].rel)} <input type="number" step="100" name="s${i}" value="${s}"></label>`).join(''), v => ({ values: S.hand.d.table.seats.map((_, i) => +v('s' + i)) }), e => T('开局点数改成 {values}', { values: e.values.join(' / ') })],
+  hand: [() => T('换手里一张牌'), d => `${pick('from', [...new Set([...d.table.hand, d.table.drawn].filter(Boolean))], label)} ${T('换成')} ${pick('to', swappable(), label)}`, v => ({ from: v('from'), to: v('to') }), e => T('手里的 {a} 换成 {b}', { a: label(e.from), b: label(e.to) })],
+  river: [() => T('换牌河里一张牌'), d => `${pick('at', d.table.seats.flatMap((s, i) => i ? s.river.map((x, n) => `${s.rel}|${n}|${x.t}`) : []), x => { const [r, n, t] = x.split('|'); return T('{who}第 {n} 张 {tile}', { who: T(r), n: +n + 1, tile: label(t) }); })} ${T('换成')} ${pick('to', swappable(), label)}`, v => ({ who: v('at').split('|')[0], index: +v('at').split('|')[1], to: v('to') }), e => T('{who}牌河第 {n} 张换成 {tile}', { who: T(e.who), n: e.index + 1, tile: label(e.to) })],
+  dora: [() => T('换宝牌指示牌'), () => `${T('指示牌改成')} ${pick('indicator', swappable(), label)}`, v => ({ indicator: v('indicator') }), e => T('宝牌指示牌换成 {tile}', { tile: label(e.indicator) })],
+  kita: [() => T('改拔北的次数'), d => `${pick('who', d.table.seats.map(s => s.rel), x => T(x))} ${pick('count', [0, 1, 2, 3, 4])}`, v => ({ who: v('who'), count: +v('count') }), e => T('{who}拔北改成 {n} 次', { who: T(e.who), n: e.count })],
 };
 
 function manualCard(d) {
   const box = $('manual'), edits = [], acts = choices(d).map(c => c.act);
   if (d.after_reach || acts.length < 2) { box.innerHTML = `<h3>${T('改条件重跑')}</h3><p class="note">${T('这一手不支持。')}</p>`; return; }
-  const ops = Object.keys(OPS).filter(k => k !== 'unriichi' || d.table.seats.some((s, i) => i && s.riichi));
+  const ops = Object.keys(OPS).filter(k => k === 'unriichi' ? d.table.seats.some((s, i) => i && s.riichi) : k !== 'kita' || three());
   box.innerHTML = `<h3>${T('改条件重跑')}</h3><p class="lead">${T('改动一部分条件，看 AI 的倾向怎么变。')}</p><form class="edit-form">
     <div class="edit-row">${T('比较 {a} 和 {b}', { a: pick('a', acts, x => sayIn(d, x), cmpOf(d)?.b || d.actual), b: pick('b', acts, x => sayIn(d, x), cmpOf(d)?.a || (d.actual !== d.best ? d.best : acts.find(x => x !== d.actual))) })}</div>
     <div class="edit-row">${pick('op', ops, k => OPS[k][0]())}<span class="edit-row" id="args"></span><button type="button" class="ghost" id="add">${T('加入改动')}</button></div>
@@ -1358,7 +1384,7 @@ function keysPane(el) {
   const options = k => [['', T('不做任何事')], ...Object.entries(ACTIONS).map(([a, [name]]) => [a, name()])].map(([v, name]) => `<option value="${v}" ${set[k] === v ? 'selected' : ''}>${name}</option>`).join('');
   const cloth = (k, name) => `<label class="opt"><span>${name}</span><select data-k="${k}">${options(k)}</select></label>`;
   el.innerHTML = `<h3>${T('点牌桌的桌布')}</h3>${cloth('clothL', T('左键'))}${cloth('clothR', T('右键'))}
-    <p class="note">${T('桌布是左上角牌桌里，四家手牌和副露以外的地方，点在牌河和中间的点数上也算。比如左键选“下一步”、右键选“上一步”，就能用鼠标走完整局。')}</p>
+    <p class="note">${T('桌布是左上角牌桌里，各家手牌和副露以外的地方，点在牌河和中间的点数上也算。比如左键选“下一步”、右键选“上一步”，就能用鼠标走完整局。')}</p>
     <h3>${T('快捷键')}</h3><table class="keys"><tbody id="key-rows"></tbody></table>
     <p class="note">${T('点一下现在的键，再按新的键，可以带 Ctrl、Alt、Shift。按 Esc 取消。')}</p>
     <p class="edit-row"><button class="ghost outlined" id="keys-reset">${T('快捷键恢复默认')}</button><span class="quiet" id="key-msg" role="status"></span></p>`;
@@ -1408,7 +1434,7 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 /** 手牌上的标记：每一方一行，框和柱子分开选，AI 的颜色也在这里改 */
 async function boardPane(el) {
   let names = AIS().map(a => a.name);
-  if (!names.length) try { const x = await api('ais'); names = x.selected.map(id => x.entries.find(e => e.id === id)?.name).filter(Boolean); } catch { /* 只影响显示名字 */ }
+  if (!names.length) try { const x = await api('ais'); names = (x.groups.find(g => g.selected.length) || x.groups[0]).selected.map(id => x.entries.find(e => e.id === id)?.name).filter(Boolean); } catch { /* 只影响显示名字 */ }
   const box = (k, name) => `<input type="checkbox" data-k="${k}" ${set[k] ? 'checked' : ''} aria-label="${esc(name)}">`;
   const row = (head, who, a, b, n) => `<tr><td>${head}</td><td>${box(a, who + ' · ' + T('框出选的牌'))}</td><td>${b ? box(b, who + ' · ' + T('倾向柱子')) : ''}</td><td>${n === undefined ? '' : `<input type="color" data-color="${n}" aria-label="${esc(who + ' · ' + T('颜色'))}">`}</td></tr>`;
   const ai = k => { const who = k ? T('第 {n} 个 AI', { n: k + 1 }) : T('主 AI'); return row(`<i class="key c${k}"></i>${who}<small>${names[k] ? esc(names[k]) : T('没有选')}</small>`, who, 'box' + k, 'bar' + k, k); };
@@ -1417,7 +1443,7 @@ async function boardPane(el) {
     <p class="color-note" id="color-note" role="status"></p>
     <p class="note">${T('颜色用在所有区分 AI 的地方：框、柱子、倾向条、几个 AI 并排的要素表和圆点。')} <button class="link" id="color-reset">${T('颜色恢复默认')}</button></p>
     <p class="note">${T('柱子画在那张牌的正上方，越高表示这个 AI 越倾向打它，满格是 100%。立直、鸣牌这类没有牌可框的选择画在手牌右边。')}</p>
-    <h3>${T('其他三家的手牌')}</h3>${check('hands', T('显示其他三家的手牌'), T('关掉后只看得到自己的手牌，和当时一样；局结束时仍会亮开'))}${check('dbl', T('双击快速显示或隐藏'), T('在牌桌上双击任意一家的手牌，三家一起切换'))}`;
+    <h3>${T('别家的手牌')}</h3>${check('hands', T('显示别家的手牌'), T('关掉后只看得到自己的手牌，和当时一样；局结束时仍会亮开'))}${check('dbl', T('双击快速显示或隐藏'), T('在牌桌上双击任意一家的手牌，别家的一起切换'))}`;
   const colors = () => {
     const now = [0, 1, 2].map(n => cssVar('--ai' + n)), used = [0, 1, 2].slice(0, Math.max(1, names.length)), out = [], who = n => n ? T('第 {n} 个 AI', { n: n + 1 }) : T('主 AI');
     el.querySelectorAll('[data-color]').forEach(i => { i.value = now[+i.dataset.color]; });
@@ -1465,9 +1491,9 @@ async function llmPane(el) {
 // ---------- 设置：日麻 AI ----------
 /** 首页那一行“分析用的 AI” */
 function aiLine(x) {
-  const names = x.selected.map(id => x.entries.find(e => e.id === id)).filter(Boolean).map(e => e.name + (e.note ? ` · ${e.note}` : ''));
-  if (!$('ai-line') || !names.length) return;
-  $('ai-line').innerHTML = `${T('分析用的 AI：{names}', { names: esc(names.join(T('、'))) })} <button class="link" id="ai-change">${T('更换')}</button>`;
+  const [four, sanma] = x.groups.map(g => esc(g.selected.map(id => x.entries.find(e => e.id === id)).filter(Boolean).map(e => e.name + (e.note ? ` · ${e.note}` : '')).join(T('、'))));
+  if (!$('ai-line') || !(four || sanma)) return;
+  $('ai-line').innerHTML = `${T('分析用的 AI：{names}', { names: !sanma ? four : [four && T('四人麻将 {names}', { names: four }), T('三人麻将 {names}', { names: sanma })].filter(Boolean).join(T('；')) })} <button class="link" id="ai-change">${T('更换')}</button>`;
   $('ai-change').onclick = () => showSettings('ai');
 }
 const placeText = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v);
@@ -1476,10 +1502,8 @@ async function renderAis(el, data) {
   if (!x) try { x = await api('ais'); } catch (e) { el.innerHTML = notice(e.message); return; }
   if (!el.isConnected) return;
   aiLine(x);
-  const sel = x.selected, byId = Object.fromEntries(x.entries.map(e => [e.id, e]));
-  const list = [...sel.map(id => byId[id]).filter(Boolean), ...x.entries.filter(e => !sel.includes(e.id))];
-  const chosen = sel.map(id => byId[id]).filter(Boolean), slow = chosen.length > 1 || chosen.some(e => (e.cost || x.cost[e.kind] || {}).decide > 1);
-  const row = e => {
+  const byId = Object.fromEntries(x.entries.map(e => [e.id, e]));
+  const row = (e, sel) => {
     const k = sel.indexOf(e.id), usable = e.kind && !e.problem, full = k < 0 && sel.length >= x.max;
     const info = [e.detail, e.license, `${e.size_mb} MB`, !e.known && T('来源未知，没有校验')].filter(Boolean).map(esc).join(' · ');
     return `<div class="ai-row"><input type="checkbox" data-ai="${e.id}" ${k >= 0 ? 'checked' : ''} ${usable && !full ? '' : 'disabled'} ${full && usable ? `title="${esc(T('最多同时比较 {n} 个 AI', { n: x.max }))}"` : ''} aria-label="${esc(e.name)}">
@@ -1487,25 +1511,36 @@ async function renderAis(el, data) {
         <small>${info}${e.url ? ` · <a href="${esc(e.url)}" target="_blank" rel="noreferrer">${T('来源')}</a>` : ''}</small><small title="${esc(e.file)}">${esc(e.file.split(/[\\/]/).pop())}</small>${e.about ? `<small>${esc(e.about)}</small>` : ''}${e.problem ? `<small class="bad">${esc(e.problem)}</small>` : ''}${e.need ? needBox(e.need, x) : e.boost && k >= 0 ? boostBox(e.boost, x) : ''}</div>
       ${k > 0 ? `<button class="ghost" data-primary="${e.id}">${T('设为主 AI')}</button>` : '<span></span>'}</div>`;
   };
-  const changed = S.analysis && S.analysis.ais.map(a => a.id).join() !== sel.join();
+  // 四人和三人麻将的 AI 不通用，各选各的
+  const group = g => {
+    const sel = g.selected, mine = x.entries.filter(e => (e.players || 4) === g.players), sanma = g.players === 3;
+    const chosen = sel.map(id => byId[id]).filter(Boolean), list = [...chosen, ...mine.filter(e => !sel.includes(e.id))], slow = chosen.length > 1 || chosen.some(e => (e.cost || x.cost[e.kind] || {}).decide > 1);
+    return `<div data-group="${g.players}"><h3>${sanma ? T('三人麻将') : T('四人麻将')}</h3>
+    <div class="ais">${list.map(e => row(e, sel)).join('') || `<p class="quiet">${sanma ? T('还没有找到能分析三人麻将的 AI。推荐 Hakugin，下载页在下面的“去哪里下载”里。') : T('还没有找到 AI。')}</p>`}</div>
+    ${sel.length >= x.max && mine.length > x.max ? `<p class="note">${T('最多同时比较 {n} 个 AI，想换一个先取消勾选另一个。', { n: x.max })}</p>` : ''}
+    ${slow ? `<p class="hint">${esc(costText(g.estimate, chosen.length, g.players))}${T('不影响使用，只是要多等一会儿。')}</p>` : ''}
+    ${g.bots.length ? `<label class="opt"><span>${T('Miai 的顺位设定')}<small>${sanma ? T('终局顺位分不同，Miai 的打法也跟着变。') : T('终局顺位分不同，Miai 的打法也跟着变。B 最常见。')}</small></span><select data-bot>${g.bots.map(b => `<option value="${b.id}" ${b.id === g.bot ? 'selected' : ''}>${b.id}${b.places ? ' ' + b.places.map(placeText).join(' / ') : ''}</option>`).join('')}</select></label>` : ''}</div>`;
+  };
+  const now = S.analysis && x.groups.find(g => g.players === S.analysis.players), changed = now && now.selected.length && S.analysis.ais.map(a => a.id).join() !== now.selected.join();
   el.innerHTML = `<p class="quiet">${T('勾选要用的 AI，可以同时选几个比较。排第一的是主 AI：它决定哪些手算明显失误、哪些手要拆解，LLM 和改条件重跑也只用它。')}</p>
-    <div class="ais">${list.map(row).join('') || `<p class="quiet">${T('还没有找到 AI。')}</p>`}</div>
-    ${sel.length >= x.max && x.entries.length > x.max ? `<p class="note">${T('最多同时比较 {n} 个 AI，想换一个先取消勾选另一个。', { n: x.max })}</p>` : ''}
-    ${slow ? `<p class="hint">${esc(costText(x.estimate, chosen.length))}${T('不影响使用，只是要多等一会儿。')}</p>` : ''}
-    ${x.bots.length ? `<label class="opt"><span>${T('Miai 的顺位设定')}<small>${T('终局顺位分不同，Miai 的打法也跟着变。B 最常见。')}</small></span><select id="bot">${x.bots.map(b => `<option value="${b.id}" ${b.id === x.bot ? 'selected' : ''}>${b.id}${b.places ? ' ' + b.places.map(placeText).join(' / ') : ''}</option>`).join('')}</select></label>` : ''}
+    ${x.groups.map(group).join('')}
     <div class="edit-row"><button class="ghost outlined" id="ai-folder">${T('打开模型文件夹')}</button><button class="ghost outlined" id="ai-scan">${T('重新扫描')}</button></div>
     <p class="note">${T('把权重文件放进 {dir}（可以建子文件夹），再点“重新扫描”。', { dir: `<code>${esc(x.folder)}</code>` })}</p>
     ${installed(x)}
-    <details><summary>${T('去哪里下载')}</summary><ul class="sources">${x.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)}</a> · ${esc(s.license)}${s.note ? `<br><small>${esc(T(s.note))}</small>` : ''}</li>`).join('')}</ul>
+    <details><summary>${T('去哪里下载')}</summary><ul class="sources">${x.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.players === 3 ? T('{name}（三人麻将）', { name: s.name }) : s.name)}</a> · ${esc(s.license)}${s.note ? `<br><small>${esc(T(s.note))}</small>` : ''}</li>`).join('')}</ul>
       <p class="note">${T('权重不随本软件分发，请到原页面下载，并遵守各自的许可。')}${abroad()}</p></details>
     ${changed ? `<p class="edit-row"><button class="primary" id="ai-redo">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
   const save = async body => { try { renderAis(el, await api('ais', body)); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); } };
-  el.querySelectorAll('[data-ai]').forEach(i => i.onchange = () => save({ selected: i.checked ? [...sel, i.dataset.ai] : sel.filter(v => v !== i.dataset.ai) }));
-  el.querySelectorAll('[data-primary]').forEach(b => b.onclick = () => save({ selected: [b.dataset.primary, ...sel.filter(v => v !== b.dataset.primary)] }));
-  if ($('bot')) $('bot').onchange = () => save({ bot: $('bot').value });
+  for (const g of x.groups) {
+    const box = el.querySelector(`[data-group="${g.players}"]`), sel = g.selected, put = body => save({ ...body, players: g.players });
+    box.querySelectorAll('[data-ai]').forEach(i => i.onchange = () => put({ selected: i.checked ? [...sel, i.dataset.ai] : sel.filter(v => v !== i.dataset.ai) }));
+    box.querySelectorAll('[data-primary]').forEach(b => b.onclick = () => put({ selected: [b.dataset.primary, ...sel.filter(v => v !== b.dataset.primary)] }));
+    const bot = box.querySelector('[data-bot]');
+    if (bot) bot.onchange = () => put({ bot: bot.value });
+  }
   $('ai-folder').onclick = () => api('ais/folder', {}).catch(e => el.insertAdjacentHTML('afterbegin', notice(e.message)));
   $('ai-scan').onclick = async () => { $('ai-scan').disabled = true; try { renderAis(el, await api('ais/scan', {})); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); } };
-  if ($('ai-redo')) $('ai-redo').onclick = () => { const id = S.analysis.id; closeSettings(); runAnalysis(() => api(`analyses/${id}/redo`, { remember: set.remember })); };
+  if ($('ai-redo')) $('ai-redo').onclick = () => { const { id, players } = S.analysis; closeSettings(); runAnalysis(() => api(`analyses/${id}/redo`, { remember: set.remember }), players); };
   const comp = async (path, body) => { try { await api(path, body); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); return; } renderAis(el); };
   el.querySelectorAll('[data-install]').forEach(b => b.onclick = () => { b.disabled = true; comp('components/install', { name: b.dataset.install, variant: b.dataset.variant }); });
   el.querySelectorAll('[data-cancel-install]').forEach(b => b.onclick = () => { b.disabled = true; comp('components/cancel', {}); });

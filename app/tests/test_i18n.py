@@ -28,6 +28,7 @@ def read(p):
 PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(APP, '*.py'))}
 JS = {p: read(os.path.join(APP, 'web', p)) for p in ('app.js', 'tiles.js', 'i18n.js', 'store.js')}
 SCORE = read(os.path.join(service.ROOT, 'prototype', 'lib', 'score.js'))
+SANMA = read(os.path.join(service.ROOT, 'prototype', 'lib', 'sanma.js'))
 ENGINE_PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(service.ROOT, 'prototype', 'py', '*.py'))}
 
 
@@ -88,12 +89,12 @@ class 对照表(unittest.TestCase):
     def test_役种都有译文(self):
         names = re.findall(r"(?m)^  '?[^\s:']+(?: .)?'?: '([^']+)'", SCORE.split('const NAME = {')[1].split('};')[0]) + re.findall(r"'([^']*(?:满|役满|风[^']*))'", SCORE.split('const named')[1].split('const up')[0])
         self.assertEqual(len(names), 46 + 6)
-        for k in (*names, '满贯', '累计役满'):
+        for k in (*names, '满贯', '累计役满', '拔北宝牌'):
             with self.subTest(k):
                 self.assertIn(k, CATALOG)
 
     def test_没有用不到的译文(self):
-        everything = '\n'.join([*PY.values(), *JS.values(), *ENGINE_PY.values(), SCORE])
+        everything = '\n'.join([*PY.values(), *JS.values(), *ENGINE_PY.values(), SCORE, SANMA])
         for k in CATALOG:
             if not re.fullmatch(r'赤?\{n\}[万饼索]', k):     # 牌名在代码里是拼出来的
                 with self.subTest(k):
@@ -113,7 +114,7 @@ class 对照表(unittest.TestCase):
         for x in [*models.KNOWN.values(), *models.SOURCES]:
             if x.get('note'):
                 self.assertIn(x['note'], CATALOG)
-        for problem in ('不是 Mikiri（Miai）格式的模型', '找不到 Mikiri 引擎：把 Mikiri 的 win-x64.zip（或解压后的文件夹）放进模型文件夹', '这是三人麻将的模型，本软件只分析四人麻将'):
+        for problem in ('不是 Mikiri（Miai）格式的模型', '找不到 Mikiri 引擎：把 Mikiri 的 win-x64.zip（或解压后的文件夹）放进模型文件夹', '不支持这个人数的麻将模型', '找不到三人麻将的引擎 sanma/libriichi.pyd，这一版软件可能不完整'):
             self.assertIn(problem, CATALOG)
 
     def test_算法层的报错都认得出(self):

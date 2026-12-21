@@ -76,8 +76,10 @@ a { color: var(--accent); }
 .howto a { color: var(--accent); }
 .howto code { font-size: 12px; word-break: break-all; user-select: all; background: var(--band); padding: 1px 4px; border-radius: 4px; }
 .notice a { color: inherit; word-break: break-all; }
+#setup + p { margin-top: 14px; }
 .welcome .after .link { white-space: nowrap; }
-.welcome .after { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.welcome .after { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-top: 14px; }
+.welcome .after .link + .link { margin-left: 8px; }
 .seats-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
 .seats-pick button { text-align: left; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow-wrap: anywhere; }
 .seats-pick button:hover { border-color: var(--accent); background: var(--accent-soft); }
@@ -373,7 +375,7 @@ input[type=number] { width: 88px; }
 .pane h2 { font-size: 19px; margin-bottom: 8px; }
 .pane h3 { font-size: 13px; color: var(--ink-3); font-weight: 600; margin: 24px 0 4px; }
 .pane > div > h3:first-child { margin-top: 6px; }
-.pane > div > .edit-row, #past-info .edit-row { margin-top: 14px; }
+.pane > div > .edit-row, #ai-sec > .edit-row, #past-info .edit-row { margin-top: 14px; }
 .settings code { font: 12.5px Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
 .marks { width: 100%; border-collapse: collapse; }
 .marks th { font-weight: 500; font-size: 12.5px; color: var(--ink-3); width: 92px; padding: 4px; }

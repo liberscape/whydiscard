@@ -1,4 +1,5 @@
 {
   "libriichi_dir": "../vendor",
-  "weights": "../mortal_298k.pth"
+  "weights": "../mortal_298k.pth",
+  "weights_3p": "../hakugin-v8-boost1b-best.pth"
 }

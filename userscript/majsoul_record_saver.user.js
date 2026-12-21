@@ -3,10 +3,10 @@
 // @name:en      Mahjong Soul game log saver (Unity client)
 // @name:ja      雀魂 牌譜自動保存（Unity 版）
 // @namespace    riichi-factor-review
-// @version      0.4.0
-// @description  打开四人牌谱回放时，自动把牌局过程存成 .json。只读取牌谱回复，不发送任何请求，不记录登录信息。
-// @description:en  Saves the game as .json when you open a four-player replay. Only reads the replay response; sends no requests and records no login details.
-// @description:ja  四人打ちの牌譜を開くと、対局内容を .json で自動保存します。牌譜の応答を読むだけで、リクエストは送らず、ログイン情報も記録しません。
+// @version      0.5.0
+// @description  打开四人或三人牌谱回放时，自动把牌局过程存成 .json。只读取牌谱回复，不发送任何请求，不记录登录信息。
+// @description:en  Saves the game as .json when you open a four-player or three-player replay. Only reads the replay response; sends no requests and records no login details.
+// @description:ja  四人打ち・三人打ちの牌譜を開くと、対局内容を .json で自動保存します。牌譜の応答を読むだけで、リクエストは送らず、ログイン情報も記録しません。
 // @match        https://game.maj-soul.com/*
 // @match        https://mahjongsoul.game.yo-star.com/*
 // @match        https://game.mahjongsoul.com/*
@@ -20,14 +20,13 @@
   'use strict';
   const td = new TextDecoder();
   // 提示文字跟随浏览器语言；新增文字要三种一起写
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const LANG = (navigator.language || 'zh').slice(0, 2), TEXT = {
-    '牌谱保存脚本已启动，打开四人牌谱就会自动保存': ['Game log saver is running. Open a four-player replay to save it', '牌譜保存スクリプトが動作中です。四人打ちの牌譜を開くと自動で保存します'],
+    '牌谱保存脚本已启动，打开牌谱就会自动保存': ['Game log saver is running. Open a replay to save it', '牌譜保存スクリプトが動作中です。牌譜を開くと自動で保存します'],
     '数据截断': ['the data is cut off', 'データが途中で切れています'],
     '长度越界': ['the data has an invalid length', 'データの長さが正しくありません'],
     '未知字段类型': ['unknown field type', '不明なフィールド型です'],
     '不认识的牌谱格式 {x}': ['unknown log format {x}', '対応していない牌譜形式です {x}'],
-    '三人麻将暂不支持': ['three-player games are not supported yet', '三人麻雀にはまだ対応していません'],
     '回复里没有牌谱数据': ['the response contains no game log', '応答に牌譜データがありません'],
     '牌谱数据下载失败（HTTP {x}）': ['could not download the log data (HTTP {x})', '牌譜データをダウンロードできませんでした（HTTP {x}）'],
     '牌谱已保存：{x} 局': ['Game log saved, rounds: {x}', '牌譜を保存しました：{x}局'],
@@ -59,7 +58,9 @@
 
   // ---------- 牌局过程 -> 紧凑文本 ----------
   const spare = f => { try { return f(); } catch (_) { return undefined; } };     // 只用来显示的附加内容：读不出来就不写，不影响保存
-  function rounds(detail, ura) {                                                  // ura：另外记下每一局翻开的里宝牌指示牌
+  // 三人麻将：每局只有三家的点数和手牌，多一种记号 B（拔北，_ 表示刚摸到的那张）
+  // extra：另外记下每一局翻开的里宝牌指示牌（ura）；三人麻将再记下雀魂算好的役、番、符（agari）
+  function rounds(detail, extra) {
     const w = dec(detail); if (S(w, 1)[0] !== '.lq.GameDetailRecords') throw Error(T('不认识的牌谱格式 {x}', S(w, 1)[0]));
     const gd = dec(sub(w, 2)); const recs = [];
     for (const x of gd) {
@@ -70,16 +71,21 @@
     const dora = (f, n) => { const d = S(f, n).filter(t => /^\d[mpsz]$/.test(t)); return d.length ? 'd' + d.join('') : ''; };
     for (const r of recs) {
       const q = dec(r), name = (S(q, 1)[0] || '').replace('.lq.Record', ''), body = sub(q, 2), f = body ? dec(body) : [];
-      if (name === 'NewRound') { const d = S(f, 16).join('') || S(f, 4).join(''); cur = ['N' + [I(f, 1), I(f, 2), I(f, 3), I(f, 6), L(f, 5).join(','), d, ...[7, 8, 9, 10].map(n => S(f, n).join(''))].join('|')]; out.push(cur); }
+      if (name === 'NewRound') { const d = S(f, 16).join('') || S(f, 4).join(''); const hands = [7, 8, 9, 10].map(n => S(f, n).join('')); if (!hands[3]) { hands.pop(); extra.players = 3; } cur = ['N' + [I(f, 1), I(f, 2), I(f, 3), I(f, 6), L(f, 5).slice(0, hands.length).join(','), d, ...hands].join('|')]; out.push(cur); }
       else if (!cur) continue;
       else if (name === 'DealTile') cur.push('T' + I(f, 1) + S(f, 2)[0] + dora(f, 6));
       else if (name === 'DiscardTile') cur.push('D' + I(f, 1) + S(f, 2)[0] + (I(f, 5) ? '_' : '') + (I(f, 3) || I(f, 9) ? '*' : '') + dora(f, 8));
       else if (name === 'ChiPengGang') cur.push('C' + I(f, 1) + ':' + I(f, 2) + ':' + S(f, 3).join('') + ':' + L(f, 4).join(''));
       else if (name === 'AnGangAddGang') cur.push('G' + I(f, 1) + ':' + I(f, 2) + ':' + S(f, 3).join('') + dora(f, 6));
-      else if (name === 'Hule') { ura[out.length - 1] = spare(() => f.filter(x => x[0] === 1).map(x => S(dec(x[2]), 9).filter(t => /^\d[mpsz]$/.test(t)).join('')).sort((p, q) => q.length - p.length)[0]); cur.push('H' + L(f, 3).join(',') + '>' + L(f, 5).join(',') + '=' + f.filter(x => x[0] === 1).map(x => { const h = dec(x[2]); return 's' + I(h, 4) + (I(h, 5) ? 'z' : 'r') + S(h, 3).join(''); }).join('&')); }
+      else if (name === 'BaBei') cur.push('B' + I(f, 1) + (I(f, 8) ? '_' : '') + dora(f, 6));
+      else if (name === 'Hule') {
+        const wins = f.filter(x => x[0] === 1).map(x => dec(x[2]));
+        if (extra.players === 3) extra.agari[out.length - 1] = spare(() => wins.map(h => ({ seat: I(h, 4), han: I(h, 11), fu: I(h, 13), yakuman: I(h, 10), fans: h.filter(x => x[0] === 12 && x[1] === 2).map(x => { const y = dec(x[2]); return [I(y, 3), I(y, 2)]; }) })));
+        extra.ura[out.length - 1] = spare(() => wins.map(h => S(h, 9).filter(t => /^\d[mpsz]$/.test(t)).join('')).sort((p, q) => q.length - p.length)[0]);
+        cur.push('H' + L(f, 3).join(',') + '>' + L(f, 5).join(',') + '=' + wins.map(h => 's' + I(h, 4) + (I(h, 5) ? 'z' : 'r') + S(h, 3).join('')).join('&'));
+      }
       else if (name === 'LiuJu') cur.push('L' + I(f, 1) + '@' + I(f, 3));
       else if (name === 'NoTile') cur.push('W' + f.filter(x => x[0] === 3).map(x => { const s = dec(x[2]); return L(s, 3).join(','); }).filter(x => x).join('&'));
-      else if (name === 'BaBei') throw Error(T('三人麻将暂不支持'));
       else cur.push('?' + name);
     }
     return out.map(r => r.join(' '));
@@ -88,12 +94,12 @@
     const res = dec(sub(dec(msg.slice(3)), 2)), head = dec(sub(res, 3));
     let detail = sub(res, 4);
     if (!detail || !detail.length) { const url = S(res, 5)[0]; if (!url) throw Error(T('回复里没有牌谱数据')); const r = await fetch(url); if (!r.ok) throw Error(T('牌谱数据下载失败（HTTP {x}）', r.status)); detail = new Uint8Array(await r.arrayBuffer()); }
-    const names = ['', '', '', '']; let players = 0;
-    for (const x of head) if (x[0] === 11 && x[1] === 2) { const a = dec(x[2]); names[I(a, 2)] = S(a, 3)[0] || ''; players++; }
-    if (players === 3) throw Error(T('三人麻将暂不支持'));
+    const names = ['', '', '', ''];
+    for (const x of head) if (x[0] === 11 && x[1] === 2) { const a = dec(x[2]); names[I(a, 2)] = S(a, 3)[0] || ''; }
     const result = []; const rs = sub(head, 12); if (rs) for (const x of dec(rs)) if (x[0] === 1 && x[1] === 2) { const a = dec(x[2]); result.push({ seat: I(a, 1), point: I(a, 2) }); }
-    const ura = [], list = rounds(detail, ura), mode = spare(() => I(dec(sub(dec(sub(head, 5)), 2)), 1));      // 对局类型：1 东风战，2 半庄
-    return { format: 'majsoul-compact-1', uuid: S(head, 1)[0] || '', names, result, ...(mode ? { mode } : {}), ...(ura.some(Boolean) ? { ura: list.map((_, i) => ura[i] || '') } : {}), rounds: list };
+    const extra = { players: 4, ura: [], agari: [] }, list = rounds(detail, extra), { ura, agari, players } = extra, each = a => list.map((_, i) => a[i] || ''), mode = spare(() => I(dec(sub(dec(sub(head, 5)), 2)), 1));      // 对局类型：四人的 1 是东风战，2 是半庄
+    // 三人麻将另用一个格式名：只支持四人的旧版软件会直接说不支持，不会读错
+    return { format: players === 3 ? 'majsoul-compact-3p-1' : 'majsoul-compact-1', uuid: S(head, 1)[0] || '', names: names.slice(0, players), result, ...(mode ? { mode } : {}), ...(ura.some(Boolean) ? { ura: each(ura) } : {}), ...(agari.some(Boolean) ? { agari: each(agari) } : {}), rounds: list };
   }
 
   // ---------- 保存与提示 ----------
@@ -122,6 +128,6 @@
 
   // 启动时露个面：看不到这句，就说明脚本管理器没让脚本运行（见 README）
   console.info('[牌谱保存] 已启动 ' + VERSION);
-  const hello = () => tip(T('牌谱保存脚本已启动，打开四人牌谱就会自动保存'));
+  const hello = () => tip(T('牌谱保存脚本已启动，打开牌谱就会自动保存'));
   if (document.body) hello(); else document.addEventListener('DOMContentLoaded', hello);
 })();

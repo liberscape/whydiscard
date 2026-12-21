@@ -1,6 +1,7 @@
 """三种语言的提示词，以及把 LLM 用任一语言写的 JSON 读回统一的内部写法。
 
 改一种语言时，另外两种要一起改。PLAN / WRITE 里的 {"op":…} 是引擎的固定写法，不翻译；<AI> 换成主 AI 的名字。
+PLAN 里的 <SEATS>、<WHO>、<TILE>、<IND>、<KITA> 随几人麻将变，见 SEATS；三人麻将另附 SANMA。
 """
 
 DEFAULT = {
@@ -28,12 +29,12 @@ PLAN = {
     'zh': '''## 这一步：提出检验，先写预测
 程序会按你的设计改动牌谱，让日麻 AI <AI> 重新评估“A 和 B 哪边更受偏好”。你现在看不到任何重跑数值，请凭判断写下预测，之后会拿来和结果对照。
 
-可用的改动（放在“改动”数组里，牌写成 7万、赤5饼、东 这样）：
+可用的改动（放在“改动”数组里，牌写成 <TILE>、赤5饼、东 这样）：
 - {"op":"strip","names":["点数状况"]} 去掉标准要素。只能用“可以剥离的标准要素”里列出的名字，可以同时去掉几项；不能和别的改动放在同一个检验里
-- {"op":"scores","values":[自家,下家,对面,上家]} 改本局开局时的点数，合计必须等于“开局点数合计”
+- {"op":"scores","values":[<SEATS>]} 改本局开局时的点数，合计必须等于“开局点数合计”
 - {"op":"hand","from":"8索","to":"6索"} 换掉自己手里的一张牌；不能换掉要比较的那张
-- {"op":"river","who":"对面","index":5,"to":"7万"} 换掉某家牌河里的一张，index 就是牌河里“=”前面的编号；被鸣走的牌不能换
-- {"op":"dora","indicator":"5万"} 换宝牌指示牌
+- {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} 换掉某家牌河里的一张，index 就是牌河里“=”前面的编号；被鸣走的牌不能换
+- {"op":"dora","indicator":"<IND>"} 换宝牌指示牌<KITA>
 
 只输出一个 JSON 对象，不要写别的：
 {"类型":"理由 或 如果 或 讲解",
@@ -48,12 +49,12 @@ PLAN = {
     'en': '''## This step: propose tests and write predictions first
 The program will edit the log as you design and have the mahjong AI <AI> re-rate whether A or B is preferred. You cannot see any rerun numbers yet. Write predictions from your own judgment; they will be compared with the results.
 
-Available edits (put them in the "edits" array; write tiles like 7m, red 5p, East, White):
+Available edits (put them in the "edits" array; write tiles like <TILE>, red 5p, East, White):
 - {"op":"strip","names":["Score situation"]} removes standard factors. Use only names listed under "standard factors that can be removed". You may remove several at once, but strip cannot share a test with other edits
-- {"op":"scores","values":[Self,Shimocha,Toimen,Kamicha]} changes the scores at the start of the round; they must add up to "starting scores total"
+- {"op":"scores","values":[<SEATS>]} changes the scores at the start of the round; they must add up to "starting scores total"
 - {"op":"hand","from":"8s","to":"6s"} swaps one tile in the player's hand; you cannot swap out a tile being compared
-- {"op":"river","who":"Toimen","index":5,"to":"7m"} changes one discard; index is the number before "=" in the discards; called tiles cannot be changed
-- {"op":"dora","indicator":"5m"} changes the dora indicator
+- {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} changes one discard; index is the number before "=" in the discards; called tiles cannot be changed
+- {"op":"dora","indicator":"<IND>"} changes the dora indicator<KITA>
 
 Output only one JSON object and nothing else:
 {"type":"reason or what-if or explain",
@@ -68,12 +69,12 @@ Output only one JSON object and nothing else:
     'ja': '''## この段階：検証を提案し、先に予測を書く
 プログラムがあなたの設計どおりに牌譜を変え、A と B のどちらが好まれるかを麻雀 AI の <AI> に評価し直させます。再計算の数値はまだ見えません。自分の判断で予測を書いてください。あとで結果と照らし合わせます。
 
-使える変更（「変更」の配列に入れます。牌は 7萬、赤5筒、東 のように書きます）：
+使える変更（「変更」の配列に入れます。牌は <TILE>、赤5筒、東 のように書きます）：
 - {"op":"strip","names":["点数状況"]} 標準要素を除く。「除ける標準要素」にある名前だけが使えます。複数を同時に除けますが、ほかの変更と同じ検証には入れられません
-- {"op":"scores","values":[自家,下家,対面,上家]} 開局時の点数を変える。合計は「開局時の点数の合計」と同じにします
+- {"op":"scores","values":[<SEATS>]} 開局時の点数を変える。合計は「開局時の点数の合計」と同じにします
 - {"op":"hand","from":"8索","to":"6索"} 自分の手牌を 1 枚変える。比較している牌は変えられません
-- {"op":"river","who":"対面","index":5,"to":"7萬"} 誰かの捨て牌を 1 枚変える。index は捨て牌の「=」の前の番号です。鳴かれた牌は変えられません
-- {"op":"dora","indicator":"5萬"} ドラ表示牌を変える
+- {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} 誰かの捨て牌を 1 枚変える。index は捨て牌の「=」の前の番号です。鳴かれた牌は変えられません
+- {"op":"dora","indicator":"<IND>"} ドラ表示牌を変える<KITA>
 
 JSON オブジェクトを一つだけ出力し、ほかには何も書かないでください：
 {"種類":"理由 または もし または 解説",
@@ -85,6 +86,24 @@ JSON オブジェクトを一つだけ出力し、ほかには何も書かない
 - プレイヤーが実際に述べた点を優先し、一つの点につき一つの検証にします。最大 <MAX> 個。
 - この一手と無関係か、まったく検証できないときは「検証」を空の配列にし、「検証できない部分」で説明してください。
 - 文章はすべて日本語で書いてください。''',
+}
+
+# 几人麻将 → PLAN 里随人数变的部分
+SEATS = {
+    4: {'zh': {'SEATS': '自家,下家,对面,上家', 'WHO': '对面', 'TILE': '7万', 'IND': '5万', 'KITA': ''},
+        'en': {'SEATS': 'Self,Shimocha,Toimen,Kamicha', 'WHO': 'Toimen', 'TILE': '7m', 'IND': '5m', 'KITA': ''},
+        'ja': {'SEATS': '自家,下家,対面,上家', 'WHO': '対面', 'TILE': '7萬', 'IND': '5萬', 'KITA': ''}},
+    3: {'zh': {'SEATS': '自家,下家,上家', 'WHO': '上家', 'TILE': '7饼', 'IND': '5饼',
+               'KITA': '\n- {"op":"kita","who":"上家","count":0} 把某家拔北的次数改成 count；自己的只能改少'},
+        'en': {'SEATS': 'Self,Shimocha,Kamicha', 'WHO': 'Kamicha', 'TILE': '7p', 'IND': '5p',
+               'KITA': '\n- {"op":"kita","who":"Kamicha","count":0} sets how many times someone declared kita; your own can only be lowered'},
+        'ja': {'SEATS': '自家,下家,上家', 'WHO': '上家', 'TILE': '7筒', 'IND': '5筒',
+               'KITA': '\n- {"op":"kita","who":"上家","count":0} 誰かの北抜きの回数を count にする。自分の回数は減らすことしかできません'}},
+}
+SANMA = {
+    'zh': '\n\n这是三人麻将：只有自家、下家、上家三家；万子只有一万和九万，不能吃；拔出来的北每张算一番宝牌，拔了再补一张牌。“自己拔的北”“立直家拔的北”指拔北带来的宝牌。',
+    'en': '\n\nThis is three-player mahjong (sanma): only Self, Shimocha and Kamicha; the only man tiles are the one and the nine; no chi; each North set aside (kita) counts as one dora, and the player draws a replacement. "Your kita" and "Riichi player\'s kita" mean the dora gained that way.',
+    'ja': '\n\nこれは三人麻雀です。自家・下家・上家の 3 人だけで、萬子は一萬と九萬しかなく、チーはできません。抜いた北は 1 枚につきドラ 1 枚で、抜いたあと 1 枚補充します。「自分の北抜き」「リーチ者の北抜き」は、北抜きで得たドラを指します。',
 }
 
 WRITE = {
@@ -174,6 +193,11 @@ def word(x):
     """选项词换回内部写法；认不出就返回空字符串"""
     x = str(x or '').strip().lower().rstrip('.。')
     return _read_word.get(x) or next((k for w, k in _read_word.items() if len(w) > 1 and w in x), '')
+
+
+def plan(lang, players, **args):
+    """第一步的提示词"""
+    return fill(PLAN[lang], **SEATS[players][lang], **args) + (SANMA[lang] if players == 3 else '')
 
 
 def fill(template, **args):

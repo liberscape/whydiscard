@@ -25,6 +25,8 @@ from .i18n import T, from_engine, join
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROTO = os.path.join(ROOT, 'prototype')
 DEMO = os.path.join(ROOT, 'app', 'demo', 'demo.json')
+DEMO_3P = os.path.join(ROOT, 'app', 'demo', 'sanma.json')
+FORMATS = {'majsoul-compact-1': 4, 'majsoul-compact-3p-1': 3}       # 雀魂脚本的两种格式 → 几人麻将
 PACKAGED = os.path.exists(os.path.join(ROOT, 'packaged.json'))       # 用安装包装的（packaging/build.py 会放这个文件）
 _bundled_node = os.path.join(ROOT, 'node', 'node.exe')
 if os.path.exists(_bundled_node):
@@ -32,6 +34,8 @@ if os.path.exists(_bundled_node):
 WEIGHTS_SHA256 = 'bfb3a6c072aa0bfd4171a9cdc77cb6c02ae42cde920843f9e5784394f23447d8'
 WEIGHTS_URL = 'https://huggingface.co/VoidShine/mortal-298k'
 WEIGHTS_FILE, WEIGHTS_MB = 'mortal_298k.pth', 125
+# 三人麻将用的：权重的下载页、文件名、大小（MB）
+WEIGHTS_3P = models.HAKUGIN_URL, 'hakugin-v8-boost1b-best.pth', 95
 MISTAKE_BEST, MISTAKE_ACTUAL = .5, .1      # 明显失误：AI 首选 >50% 且玩家那张 <10%
 CLEAR = .5                                 # 影响小于它的要素一律算“不明显”
 COLD = .01                                 # 倾向低于它的选择算冷门：实测换花色重跑的波动约是常见选择的 1.6 倍，界面要提醒
@@ -89,9 +93,9 @@ def load():
         return _run
 
 
-def engine():
+def engine(players=None):
     run = load()
-    if problem := _no_ai():
+    if problem := _no_ai(players):
         raise UserError(problem)
     return run
 
@@ -122,11 +126,15 @@ def _broken():
     return None
 
 
-def _no_ai():
-    """没有能用的 AI 时说明原因；有就返回 None"""
+def _no_ai(players=None):
+    """没有能用的 AI 时说明原因；有就返回 None。players：要分析几人麻将，不给就是四人、三人有一种能用就行"""
     entries = models.scan()
-    if models.chosen(entries):
+    if any(models.chosen(entries, n) for n in ([players] if players else (4, 3))):
         return None
+    if players == 3:
+        return T('还没有能分析三人麻将的 AI。请先到 {url} 下载，再放进模型文件夹（在设置的“日麻 AI”里打开）。', url=WEIGHTS_3P[0])
+    if any(e['kind'] and e['players'] == 3 and not e['problem'] for e in entries):
+        return T('还没有能分析四人麻将的 AI。请先到 {url} 下载，再放进模型文件夹（在设置的“日麻 AI”里打开）。', url=WEIGHTS_URL)
     if not entries:
         return T('还没有放入日麻 AI 的权重。请先到 {url} 下载，再回到主页按说明放入。', url=WEIGHTS_URL)
     bad = next((e for e in entries if e['default']), None)
@@ -138,8 +146,19 @@ def status():
     broken = _broken()
     if broken or not (why := _no_ai()):
         return {'problem': broken, 'setup': None}
-    return {'problem': why if models.scan() else None,                       # 一个文件都没有时，引导已经说清楚了
-            'setup': {'url': WEIGHTS_URL, 'file': WEIGHTS_FILE, 'size_mb': WEIGHTS_MB, 'folder': str(models.folder())}}
+    return {'problem': why if models.scan() else None, 'setup': guide(4), 'setup_3p': guide(3)}   # 一个文件都没有时，引导已经说清楚了
+
+
+def guide(players):
+    """放入权重的引导要显示什么"""
+    url, file, mb = WEIGHTS_3P if players == 3 else (WEIGHTS_URL, WEIGHTS_FILE, WEIGHTS_MB)
+    return {'players': players, 'url': url, 'file': file, 'size_mb': mb, 'folder': str(models.folder())}
+
+
+def inspect(text):
+    """导入牌谱的第一步：检查格式，取出选座位需要的信息。没有能分析它的 AI 时，界面先引导放入权重"""
+    x = parse_record(text)
+    return {**x, 'setup': guide(x['players']) if not _broken() and _no_ai(x['players']) else None}
 
 
 @contextlib.contextmanager
@@ -167,22 +186,23 @@ def parse_record(text):
         j = json.loads(text)
     except ValueError:
         raise UserError(T('这不是有效的 JSON 文件。')) from None
-    if not isinstance(j, dict) or j.get('format') != 'majsoul-compact-1':
-        raise UserError(T('暂时只支持用本项目的雀魂脚本保存的牌谱（majsoul-compact-1）。'))
+    players = FORMATS.get(j.get('format') if isinstance(j, dict) and isinstance(j.get('format'), str) else None)
+    if not players:
+        raise UserError(T('暂时只支持用本项目的雀魂脚本保存的牌谱（majsoul-compact-1 或 majsoul-compact-3p-1）。'))
     rounds, names = j.get('rounds'), j.get('names')
     if not isinstance(rounds, list) or not rounds or not all(isinstance(r, str) for r in rounds):
         raise UserError(T('牌谱里没有对局内容。'))
-    names = [str(n) for n in names][:4] if isinstance(names, list) else []
-    return {'names': names + [''] * (4 - len(names)), 'rounds': len(rounds)}
+    names = [str(n) for n in names][:players] if isinstance(names, list) else []
+    return {'names': names + [''] * (players - len(names)), 'rounds': len(rounds), 'players': players}
 
 
 class Analysis:
     def __init__(self, text, seat, ais=None, remember=False, saved=None):
         """ais：要用的 AI（models 的条目），第一个是主 AI；不给就按设置。
         remember：存进牌谱记录。saved：history.load() 读回来的内容，有它就不重新评估"""
-        if seat not in (0, 1, 2, 3):
+        self.players = parse_record(text)['players']
+        if isinstance(seat, bool) or seat not in range(self.players):
             raise UserError(T('请选择自己是哪一家。'))
-        parse_record(text)
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
         self._saving, self._saved_at = threading.Lock(), 0.
@@ -208,18 +228,18 @@ class Analysis:
     def _start(self, text, seat, ais):
         import weights
         with _lock:
-            run = engine()
+            run = engine(self.players if ais is None else None)
             with self.step(T('读取牌谱并检查是否合法')) as s:
                 _progress(T('读取牌谱并检查是否合法'))
                 self._read(run, text, seat)
-                s['说明'] = T('{n} 局，四家视角都没有矛盾', n=len(self.P['rounds']))
+                s['说明'] = T('{n} 局，三家视角都没有矛盾', n=len(self.P['rounds'])) if self.players == 3 else T('{n} 局，四家视角都没有矛盾', n=len(self.P['rounds']))
             with self.step(T('载入日麻 AI')) as s:
                 _progress(T('载入日麻 AI'))
-                self.ais = list(ais) if ais is not None else models.chosen()
+                self.ais = list(ais) if ais is not None else models.chosen(players=self.players)
                 if not self.ais:
                     raise UserError(T('没有可用的日麻 AI。请在设置里的“日麻 AI”查看原因。'))
                 self.names = [models.label(e) for e in self.ais]
-                bot = models.settings()['bot']
+                bot = models.bot(self.players)
                 self.ais = [{**e, 'bot': bot, 'east': self.east} if e['kind'] == 'miai' else e for e in self.ais]     # 回看时要用同样的设定
                 try:
                     self.engines = [models.engine(e) for e in self.ais]
@@ -249,7 +269,7 @@ class Analysis:
         self.factors = {}                                           # 主 AI 已经算好的要素表
         order = sorted(range(len(self.ais)), key=lambda n: (n > 0, models.COST[self.ais[n]['kind']]['factor']))   # 主 AI 先，其余快的先
         self._queue = [(k, n) for n in order for k in self.V]
-        if self.ais[0]['kind'] == 'mortal' and self.V:               # Mortal 很快，主 AI 的要素表直接算完再打开复盘页
+        if self.ais[0]['kind'] in ('mortal', 'hakugin') and self.V:  # 这两个很快，主 AI 的要素表直接算完再打开复盘页
             first = [u for u in self._queue if u[1] == 0]
             self._queue = [u for u in self._queue if u[1] != 0]
             with _lock, self.step(T('{ai} 拆解有攻防取舍的手', ai=self.names[0])) as s:
@@ -257,12 +277,13 @@ class Analysis:
                 for k, n in first:
                     self._unit(k, n)
                 ok = sum(isinstance(self.T[k][0], dict) for k in self.V)
-                s['说明'] = T('{n} 手，连原局面共 {m} 种条件组合，各按 6 种花色排列评估，合计 {k} 次', n=ok, m=combos, k=combos * 6)
+                s['说明'] = T('{n} 手，连原局面共 {m} 种条件组合，各按 3 种等价写法评估，合计 {k} 次', n=ok, m=combos, k=combos * 3) if self.players == 3 \
+                    else T('{n} 手，连原局面共 {m} 种条件组合，各按 6 种花色排列评估，合计 {k} 次', n=ok, m=combos, k=combos * 6)
             _progress(T('{ai} 试算：危险的那张如果是现物', ai=self.names[0]))
             self._measure_hard(list(self.V))
 
     def _read(self, run, text, seat):
-        """牌谱 → 四家视角（P）和逐步牌桌（R）"""
+        """牌谱 → 自己视角的整局（P）和逐步牌桌（R）"""
         record, replay = os.path.join(self.tmp, 'record.json'), os.path.join(self.tmp, 'replay.json')
         with open(record, 'w', encoding='utf-8') as h:
             h.write(text)
@@ -270,7 +291,7 @@ class Analysis:
         with _node_errors():
             run.node('prep', record, seat, self.prep)
             self.P = run.loadj(self.prep)
-            run.node('replay', self.prep, replay)                  # 逐步回放用的牌桌，四家信息全部可见
+            run.node('replay', self.prep, replay)                  # 逐步回放用的牌桌，各家信息全部可见
         self.R = run.loadj(replay)
 
     def _variants(self, run):
@@ -334,17 +355,17 @@ class Analysis:
             if not force and time.monotonic() - self._saved_at < SAVE_EVERY:
                 return
             o = self.overview()
-            keep = ('id', 'sha256', 'kind', 'file', 'dll', 'name', 'note', 'default', 'bot', 'east')
+            keep = ('id', 'sha256', 'kind', 'file', 'dll', 'name', 'note', 'default', 'bot', 'east', 'players')
             with self._mx:
                 tables = {f'{r},{e}': [PENDING if x == FAILED else x for x in t] for (r, e), t in self.T.items()}      # 没算成的，下次打开再算
                 scores = {f'{r},{e}': [x if isinstance(x, dict) else None for x in m] for (r, e), m in self.M.items() if any(isinstance(x, dict) for x in m)}
             left, answers = sum(x == PENDING for t in tables.values() for x in t), {k: list(v) for k, v in list(self.answers.items())}
             end = self.R[-1]['end']['scores']
-            east = lambda i: (self.seat + i) % 4                  # 同分时，开局坐得靠前的名次在前
+            east = lambda i: (self.seat + i) % self.players       # 同分时，开局坐得靠前的名次在前
             try:
                 history.save(self.id, {
                     'time': self.made, 'seat': self.seat, 'names': self.record_names(), 'rounds': len(self.R), 'score': end[0],
-                    'place': 1 + sum((-end[i], east(i)) < (-end[0], east(0)) for i in (1, 2, 3)),
+                    'place': 1 + sum((-end[i], east(i)) < (-end[0], east(0)) for i in range(1, self.players)), 'players': self.players,
                     'total': o['total'], 'same': o['same'], 'ais': [a['short'] for a in o['ais']], 'left': left, 'asked': sum(map(len, answers.values())),
                 }, {
                     'id': self.id, 'time': self.made, 'seat': self.seat, 'record': self.record(), 'names': self.names,
@@ -513,6 +534,8 @@ class Analysis:
             return T('做不了：剥离要素后，这一手已经做不了要比较的动作')
         import mortal_net
         m, e = len(self._case(key)['all']), self.engines[n]
+        if self.players == 3:
+            return T('{m} 种条件组合，各按 {n} 种等价写法评估', m=m, n=4 if e is None else len(mortal_net.swaps_for(e)))
         once = e is not None and len(mortal_net.swaps_for(e)) != 6
         return T('{m} 种条件组合；这个 AI 换花色结果不变，各评估 1 次', m=m) if once else T('{m} 种条件组合，各按 6 种花色排列评估', m=m)
 
@@ -598,7 +621,7 @@ class Analysis:
         rounds = [{'name': x['name'], 'steps': len(x['steps']) + 1, 'start': x['start'][0], 'end': x['end']['scores'][0], 'delta': x['end']['delta'][0],
                    'type': x['end']['type'], 'win': [w['who'] for w in x['end'].get('win', [])], 'tsumo': any(w['tsumo'] for w in x['end'].get('win', [])),
                    'dealin': x['end'].get('dealin')} for x in self.R]
-        return {'id': self.id, 'seat': self.seat, 'time': self.made, 'hands': hands, 'rounds': rounds, 'east': self.east,
+        return {'id': self.id, 'seat': self.seat, 'time': self.made, 'players': self.players, 'hands': hands, 'rounds': rounds, 'east': self.east,
                 'same': sum(h['same'] for h in hands), 'total': len(hands),
                 'thresholds': {'best': MISTAKE_BEST, 'actual': MISTAKE_ACTUAL},
                 'ais': [{'name': n, 'short': e['name'], 'kind': e['kind'], 'id': e['id'], 'east': bool(e.get('east'))} for n, e in zip(self.names, self.ais)],
@@ -623,11 +646,14 @@ class Analysis:
     def east(self):
         """是不是东风战。除了 Miai（可以告诉它），日麻 AI 都把对局当成半庄，接近终局的几局判断会有偏差，界面要提醒。
 
-        脚本 0.4.0 起会记下对局类型；以前存的从最后一局推断：东 4 局就结束、或南 1～3 局有人到 30000 点就结束，又没有人被飞。拿不准的不说"""
+        脚本 0.4.0 起会记下对局类型（四人 1 东风 2 半庄，三人 11 东风 12 半庄）；以前存的从最后一局推断：东 4 局就结束、或南 1～3 局有人到 30000 点就结束，又没有人被飞。
+        三人是东 3 局、南 1～2 局有人到 40000 点。拿不准的不说"""
         mode = json.loads(self.record()).get('mode')
-        if mode in (1, 2):
-            return mode == 1
+        if mode in (1, 2, 11, 12):
+            return mode in (1, 11)
         last, scores = self.R[-1]['round'], self.R[-1]['end']['scores']
+        if self.players == 3:
+            return min(scores) >= 0 and max(scores) >= 40000 and last in ('东3局', '南1局', '南2局')
         return min(scores) >= 0 and (last == '东4局' or last in ('南1局', '南2局', '南3局') and max(scores) >= 30000)
 
     @staticmethod
@@ -675,7 +701,7 @@ class Analysis:
         if key in self.V:
             self.first(key)
         return {
-            'round': round_, 'event': event, 'name': self.P['rounds'][round_]['name'], 'turn': self.turn(round_, event), 'table': table,
+            'round': round_, 'event': event, 'name': self.P['rounds'][round_]['name'], 'turn': self.turn(round_, event), 'table': table, 'players': self.players,
             'actual': self._act(d['actual']), 'best': self._act(d['best']), 'gap': d['gap'],
             'p_actual': d['p_actual'], 'p_best': d['p_best'], 'mistake': self.is_mistake(d),
             'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'east': self.east and not self.ais[0].get('east'),

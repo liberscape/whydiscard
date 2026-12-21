@@ -6,7 +6,7 @@
 
 **Other AIs tell you what to discard. This one tells you why.**
 
-WhyDiscard is a post-game review app for riichi mahjong. It is free, open source and runs on Windows. Besides showing what the AI would discard, it changes the conditions in the game record, has the AI rate the position again, and measures how much riichi, scores, dealership, dora and other factors weighed in that decision. You can also write down the reason you had at the time and have it tested.
+WhyDiscard is a post-game review app for riichi mahjong. It is free, open source and runs on Windows, for four-player and three-player games. Besides showing what the AI would discard, it changes the conditions in the game record, has the AI rate the position again, and measures how much riichi, scores, dealership, dora and other factors weighed in that decision. You can also write down the reason you had at the time and have it tested.
 
 **[Download the installer](https://github.com/liberscape/whydiscard/releases/latest)** · [An example](#an-example) · [What it does](#what-it-does) · [How it works](#how-it-works) · [How reliable it is](#how-reliable-it-is) · [Known limits](#known-limits) · [Install and use](#install-and-use) · [Privacy](#privacy-and-network-use)
 
@@ -65,6 +65,16 @@ To keep the LLM from making things up:
 
 This feature needs your own LLM connection: any service compatible with the OpenAI format, or one on your own computer. Everything else works without it.
 
+### Reviews three-player games too
+
+![Reviewing a three-player game: a table for three, the North tiles set aside, and a factor chart with two kita factors](docs/images/sanma-en.png)
+
+Everything that works for four-player games works for three-player games as well: replay, list of mistakes, factor charts, comparing any two choices, testing your reasons and several AIs side by side. The app recognizes the number of players when you open a log.
+
+- Declaring kita is a choice like any other, and the AI judges whether you should.
+- There are two more factors: "Your kita" and "Riichi player's kita".
+- Three-player games need their own AI. Hakugin is recommended, and Miai's three-player model works too. You pick the AIs for four-player and three-player games separately.
+
 ### Compares several AIs at once
 
 ![Three AIs side by side, each with its own color on the hand and in the factor chart](docs/images/compare-en.png)
@@ -107,7 +117,9 @@ flowchart TD
 6. **Checking whether danger is the reason.** The dangerous tile is made genbutsu against the riichi player and the position is computed again. A large change means the danger of that tile is the key point. A small one means it is something else. If no tile in the riichi player's discards can be swapped, this step is not possible and the app leaves the sentence out.
 7. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
 
-The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand.
+The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand. Three-player games add your own kita and the riichi player's kita.
+
+Step 7 describes four-player games. Three-player games have no 2–8 of characters, so only 3 or 4 arrangements are possible. With Hakugin the variation is only about 0.03; the limit is still 0.5.
 
 For more detail see the [technical notes](docs/技术说明.md) (Chinese only).
 
@@ -120,6 +132,8 @@ Experiments came before the app. The full results, including what failed, are in
 - Adding up single-factor results predicts whether the AI pushes or folds in combinations that were not computed separately, with 92.7% accuracy. Guessing from each factor's average gives 76% (2904 combinations).
 - Common rules of thumb often fail in a specific hand. Take "in third place from South 3 on, attack more". It is true on average, but in 284 hard spots it clearly favored attacking in only 38%, made no difference in 49% and favored defending in 13%.
 
+- Three-player games were tested separately, on 411 hard spots from Hakugin's self-play (no games between people). The same prediction was right 95.7% of the time, against 88.2% when guessing from averages (5369 combinations). The samples differ, so these figures cannot be compared directly with the four-player ones.
+
 **What does not:**
 - Using this method to diagnose the cause of simple mistakes. In a test on 2823 mistakes with known causes, treating "the first choice changed when the condition changed" as the cause was right only 42% of the time, and it found a "reason" for 38% of random slips. So the app does not draw such conclusions. It only reports how large each factor is in push/fold spots.
 
@@ -131,9 +145,10 @@ Experiments came before the app. The full results, including what failed, are in
 
 - **The numbers are the preferences of the AI in use, not points and not the correct answer.** Another AI may weigh things differently.
 - Turn number, hand and drawn-tile discards, flush signs and the threat of open hands cannot be separated yet. They are all part of "position itself".
-- Most of the hard spots in the experiments came from AI self-play, and only one set of weights was tested, Mortal 298k.
-- **In east-only games, the numbers get less reliable toward the end.** Every AI except Miai assumes an east-south game with the South round still to come, so it underrates scores and placement. In a test with east-south logs, making Mortal 298k treat South 4 as East 4 changed its first choice in 16.8% of 143 positions. The app tells you when a game is east-only.
-- Only four-player Mahjong Soul games are supported, saved with the companion script. Three-player games, Tenhou and other platforms are not supported.
+- Most of the hard spots in the experiments came from AI self-play. For four-player games only Mortal 298k was tested; for three-player games it was mainly Hakugin.
+- **In east-only games, the numbers get less reliable toward the end.** Apart from Miai, the four-player AIs and Hakugin assume an east-south game with the South round still to come, so they underrate scores and placement. In a test with four-player east-south logs, making Mortal 298k treat South 4 as East 4 changed its first choice in 16.8% of 143 positions. The app tells you when a game is east-only.
+- Only Mahjong Soul games are supported, four-player or three-player, under the ranked-match rules and saved with the companion script. Tenhou and other platforms are not supported.
+- **Three-player support is new in 0.3.0 and has seen little real use.** It was checked against 4 three-player Mahjong Soul games published online (friendly rooms against computer players, 14 hands): everything was read completely, and the han and fu of every win matched Mahjong Soul's own record. Those games contain no exhaustive draw, though, and no three-player game has yet been saved from the actual Mahjong Soul page. If a log does not open or something looks wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
 - Yaku, han and fu are worked out from the hand and shown only when they match the points in the log. The exact number of ura dora needs a log saved with script 0.4.0 or later. For older logs it is inferred from the points, and from mangan up it may only be a range.
 - The LLM's numbers are checked, but its wording can still mislead. Trust the factor chart and the test results first.
 - Not tested yet: computers running Windows 10, old CPUs without AVX2, and 125% or 150% display scaling. The installed version has only been tested with a simulated LLM service; real services have only been tried when running from source. The Mahjong Soul script has only been tried on the Chinese server, not on the international or Japanese ones.
@@ -153,15 +168,15 @@ Download `WhyDiscard-<version>-setup.exe` from the [Releases page](https://githu
 
 <img src="docs/images/guide-en.png" width="720" alt="Instructions shown the first time the app is opened">
 
-The weights are the file that holds a trained AI. Other people trained and published them, so they are not included here and you need to download them once (125 MB). The first time you open the app, it shows the download link and the steps. Drop the file into the window, and the app checks that it matches the published file. The download page is on Hugging Face, which can only be reached through a proxy in some regions, such as mainland China.
+The weights are the file that holds a trained AI. Other people trained and published them, so they are not included here and you need to download them once (125 MB for four-player games, 95 MB for three-player games; one of the two is enough to start). The first time you open the app, it shows the download link and the steps. Drop the file into the window, and the app checks that it matches the published file. The download pages are on Hugging Face (four-player) and GitHub (three-player), which can only be reached through a proxy in some regions, such as mainland China.
 
 ### 3. Open the sample or import your own game
 
-Click "No log yet? Try the sample" on the home page to start right away. To analyze your own Mahjong Soul games you need a browser script that saves them:
+To start right away, click "Four-player" or "Three-player" next to "No log yet? Try the sample" on the home page. To analyze your own Mahjong Soul games you need a browser script that saves them:
 
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) extension and turn on "Allow User Scripts" in the extension's details page. Without it the script does not run and shows no message.
 2. Install the script from the link under "How to save a log from Mahjong Soul" on the home page.
-3. Reload Mahjong Soul and open the replay of a four-player game. A `.json` file is downloaded automatically. Drop it into WhyDiscard.
+3. Reload Mahjong Soul and open the replay of a four-player or three-player game. A `.json` file is downloaded automatically. Drop it into WhyDiscard.
 
 If nothing happens, see the [script notes](userscript/README.en.md).
 
@@ -181,12 +196,12 @@ Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to
 - The app goes online in only three cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources; when you click "Check for updates", it looks up the version number on this project's GitHub releases page once.
 - The window uses Microsoft Edge WebView2, which is part of Windows. Microsoft decides what WebView2 itself sends. Your script manager checks this project's GitHub repository for script updates, which you can turn off in Tampermonkey.
 - Only the position, the computed numbers and what you write are sent to the LLM, never player names.
-- Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the four players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.
+- Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.
 - Your LLM key is stored encrypted in `llm.json` in that folder. Only your Windows account on this computer can decrypt it, so you need to enter it again on a new computer. This protects the file if someone else gets it, but not against malware running on your computer.
 
 ## Supported mahjong AIs
 
-Mortal 298k is used by default. Download other weights from their original pages, put them in the folder opened by "Open model folder" in the settings, and follow each licence:
+Four-player games use Mortal 298k by default, and Hakugin is recommended for three-player games. Download other weights from their original pages, put them in the folder opened by "Open model folder" in the settings, and follow each licence:
 
 | AI | Download page | Licence |
 |---|---|---|
@@ -199,7 +214,14 @@ Mortal 298k is used by default. Download other weights from their original pages
 | RiichiLM (Draft12138) | https://huggingface.co/Draft12138/RiichiLM-Base | Code: Apache-2.0; weights: CC-BY-NC-4.0 (non-commercial) |
 | Akochan (critter) | https://github.com/critter-mj/akochan | akochan terms of use (non-profit) |
 
-Most other Mortal weights (v1 to v4) are recognised too. Miai needs its Mikiri engine (win-x64.zip on Windows) next to the four-player model. Using several AIs at once is slower and uses more memory, and the app tells you roughly how much slower. Factor charts are computed in the background, so you can look at other things meanwhile.
+For three-player games:
+
+| AI | Download page | Licence |
+|---|---|---|
+| Hakugin (Nagarashima): download `hakugin-v8-boost1b-best.pth` | https://github.com/Nagarashima/sanma-mahjong-ai-hakugin/releases | Engine: AGPL-3.0-or-later (included with the app); weights: CC-BY-NC-SA-4.0 (non-commercial) |
+| Miai's three-player model, such as `riichi-3p-2612.safetensors` | https://github.com/nanomena/mikiri/releases | Same as Miai above |
+
+Most other Mortal weights (v1 to v4) are recognised too. Miai needs its Mikiri engine (win-x64.zip on Windows) next to the model. The four-player and three-player models are two separate files. Using several AIs at once is slower and uses more memory, and the app tells you roughly how much slower. Factor charts are computed in the background, so you can look at other things meanwhile.
 
 Some AIs need an extra runtime that the installer does not include. The app offers it the first time you pick such an AI, installs it with one click into your data folder without touching other programs, and lets you remove it at any time:
 - RiichiLM needs the PyTorch runtime: the CPU version is about a 0.2 GB download; with an NVIDIA GPU the GPU version is recommended (about 2 GB, 3–4 times faster).
@@ -219,9 +241,14 @@ git clone https://github.com/GrandDuke1106/Janri.git vendor/Janri
 git -C vendor/Janri checkout 30bb9d7782bf63a47a954131b2ae59ab70883a4c
 git clone https://github.com/nanomena/mikiri.git vendor/mikiri
 git -C vendor/mikiri checkout b60a57b7db9b3b7c559ee2616c01f5b613d0826f
+git clone https://github.com/Nagarashima/sanma-mahjong-ai-hakugin.git vendor/hakugin
+git -C vendor/hakugin checkout 7fe7ee2
 cargo build -p libriichi --lib --release --manifest-path vendor/Mortal/Cargo.toml
 cargo build --release --manifest-path prototype/janri/Cargo.toml
+cargo build --lib --release --manifest-path vendor/hakugin/libriichi/Cargo.toml
 copy vendor\Mortal\target\release\riichi.dll vendor\libriichi.pyd
+mkdir vendor\sanma
+copy vendor\hakugin\libriichi\target\release\libriichi.dll vendor\sanma\libriichi.pyd
 copy prototype\janri\target\release\nazekiru_janri.dll vendor\nazekiru_janri.dll
 pip install -r prototype/requirements.txt
 npm install --ignore-scripts --prefix prototype
@@ -244,7 +271,7 @@ Comments in the code are in Chinese.
 
 ## Made with the help of AI
 
-Most of this project's code, tests, documents, icon and translations were written by AI under human direction. Tests guard the core calculations: AI inference was compared with the official Mortal code on 2712 positions (largest difference 0.0000134), and changing and restoring records was checked repeatedly on AI self-play games. This does not guarantee that there are no errors. If you find one, or if the English or Japanese reads wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
+Most of this project's code, tests, documents, icon and translations were written by AI under human direction. Tests guard the core calculations: AI inference was compared with the official Mortal code on 2712 positions (largest difference 0.0000134) and Hakugin on 335 positions (0.0000023), and changing and restoring records was checked repeatedly on AI self-play games. This does not guarantee that there are no errors. If you find one, or if the English or Japanese reads wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
 
 ## Licence
 

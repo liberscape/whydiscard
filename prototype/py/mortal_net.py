@@ -152,9 +152,9 @@ def fwd(W, x, mask, v=4):  # x: (B,34,输入通道)
     return jnp.where(mask, val + a - am, -jnp.inf)
 
 
-# 动作编号：0-33 牌，34-36 赤5万/饼/索，37 立直，38-40 吃(低/中/高)，41 碰，42 杠，43 和，44 流局，45 过
+# 动作编号：0-33 牌，34-36 赤5万/饼/索，37 立直，38-40 吃(低/中/高)，41 碰，42 杠，43 和，44 流局，45 过。46 拔北只有三人麻将用（见 sanma.py）
 TILE = [f'{n}{s}' for s in 'mps' for n in range(1, 10)] + list('ESWNPFC')
-ACT = TILE + ['5mr', '5pr', '5sr', 'reach', 'chi_low', 'chi_mid', 'chi_high', 'pon', 'kan', 'hora', 'ryukyoku', 'pass']
+ACT = TILE + ['5mr', '5pr', '5sr', 'reach', 'chi_low', 'chi_mid', 'chi_high', 'pon', 'kan', 'hora', 'ryukyoku', 'pass', 'kita']
 
 
 class Mortal:
@@ -241,6 +241,8 @@ SWAPS = [
 
 
 def swap_tile(p, mp):
+    if p in mp:
+        return mp[p]  # 三人麻将的等价写法逐张写明换成什么
     return p if p == '?' or p in 'ESWNPFC' or p not in ACT[:37] else p[0] + mp.get(p[1], p[1]) + p[2:]
 
 
@@ -263,20 +265,21 @@ def swap(j, mp):
 
 
 def swaps_for(ai):
-    """要评估哪几种花色排列。神经网络换了花色结果会变，取 6 种的平均；
+    """要评估哪几种等价写法。三人麻将的 AI 自己带着（sanma.py）；四人是花色排列。神经网络换了花色结果会变，取 6 种的平均；
     搜索式的 Akochan 换花色结果几乎不变（实测差异在 0.05 以内），只算原样一次（标准差记为 0）"""
-    return SWAPS[:1] if getattr(ai, 'suit_symmetric', False) else SWAPS
+    return getattr(ai, 'swaps', None) or (SWAPS[:1] if getattr(ai, 'suit_symmetric', False) else SWAPS)
 
 
 def scores(js, ai=None):
-    """每个局面里 46 个动作各自的 logit（Mortal 是 Q 值，其他 AI 是倾向的对数），形状 (花色排列, 局面, 动作)，
+    """每个局面里各个动作的 logit（Mortal 是 Q 值，其他 AI 是倾向的对数），形状 (等价写法, 局面, 动作)，
     动作已经换回原来的花色；-inf 是做不了。任意两个动作的比较都从它相减得到，不用为了换一对牌再跑一次"""
     ai = ai or default()
     if not getattr(ai, 'uses_history', False):
         js = [{'id': j['id'], 'ev': j['ev']} for j in js]  # 不看历史的 AI 不用交换前几局
+    acts = ACT if getattr(ai, 'players', 4) == 3 else ACT[:46]
     out = np.stack(
         [
-            np.asarray(ai.logits_final([swap(j, mp) for j in js]), float)[:, [ACT.index(swap_tile(t, mp)) for t in ACT]]
+            np.asarray(ai.logits_final([swap(j, mp) for j in js]), float)[:, [ACT.index(swap_tile(t, mp)) for t in acts]]
             for mp in swaps_for(ai)
         ]
     )

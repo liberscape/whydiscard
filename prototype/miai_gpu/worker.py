@@ -7,11 +7,11 @@ Mikiri 引擎（MIT）的原生库只用 CPU。它的网页版把“读牌谱、
 和原生库逐数值对照的结果见 tests/miai_gpu_check.py。
 
 在 PyTorch 组件的 Python 里运行（~/.nazekiru/components/riichilm/venv），和主程序用 JSON 行通信：
-  启动：worker.py --dll <libmikiri_c.dll> --model <.safetensors> --bot <顺位设定> [--device auto|cuda|cpu]
+  启动：worker.py --dll <libmikiri_c.dll> --model <.safetensors> --bot <顺位设定> [--players 3] [--device auto|cuda|cpu]
         → {"ready": true, "device": ..., "gpu": ...}
   请求：{"items": [{"seat": s, "ev": [这一局从 start_game、start_kyoku 起的事件], "stops": [要取结果的事件下标，升序]}]}
   回答：{"rows": [[每个 stop 一项：{"L": [46], "R": [46]}（没有的动作是 null）或 null（这里不用选）]]}
-        L 是 46 个动作的 logit（同一动作的几种打法取 logsumexp），R 是“立直并切某张”按切哪张合并后的 logit
+        L 是 46 个动作（三人麻将 47 个，最后一个是拔北）的 logit（同一动作的几种打法取 logsumexp），R 是“立直并切某张”按切哪张合并后的 logit
 """
 import argparse
 import ctypes
@@ -21,7 +21,7 @@ import sys
 
 ACT = ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '1p', '2p', '3p', '4p', '5p', '6p', '7p', '8p', '9p',
        '1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', 'E', 'S', 'W', 'N', 'P', 'F', 'C', '5mr', '5pr', '5sr']
-OTHER = {'pon': 41, 'daiminkan': 42, 'ankan': 42, 'kakan': 42, 'hora': 43, 'ryukyoku': 44, 'none': 45}
+OTHER = {'pon': 41, 'daiminkan': 42, 'ankan': 42, 'kakan': 42, 'hora': 43, 'ryukyoku': 44, 'none': 45, 'kita': 46}
 ALPHA = 0.003                       # 输入嵌入的半分旋转角度系数（规范 §4.1；参考实现里是 Math.fround(0.003)）
 
 
@@ -32,9 +32,9 @@ def lse(a, b):
     return m + math.log(math.exp(a - m) + math.exp(b - m))
 
 
-def merge(cands):
-    """[(mjai 事件, logit)] → (46 个动作的 logit, 立直后切牌的 logit)，和 prototype/py/miai.py 的 merge 相同"""
-    L, R = [None] * 46, [None] * 46
+def merge(cands, n=46):
+    """[(mjai 事件, logit)] → (n 个动作的 logit, 立直后切牌的 logit)，和 prototype/py/miai.py 的 merge 相同"""
+    L, R = [None] * n, [None] * n
     for m, x in cands:
         t = m.get('type')
         if t == 'dahai':
@@ -58,7 +58,8 @@ def merge(cands):
 class Projector:
     """原生库的投影接口：一家视角的 mjai 事件 → 每帧的输入格子和合法动作"""
 
-    def __init__(self, dll):
+    def __init__(self, dll, players=4):
+        self.players = players
         L = self.lib = ctypes.CDLL(dll)
         vp, cp, i32 = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32
         for name, args, res in (('mikiri_last_error', [], cp), ('mikiri_load_bots', [], i32),
@@ -77,7 +78,7 @@ class Projector:
         """返回 (cells [帧, keys, slots], masks [帧, actions], 每帧的 [(动作编号, mjai)], 每个事件对应的帧号或 None)"""
         import numpy as np
         shape = (ctypes.c_int32 * 3)()
-        p = self.lib.mikiri_projector_create_v2(4, seat, int(east), bot.encode(), shape)
+        p = self.lib.mikiri_projector_create_v2(self.players, seat, int(east), bot.encode(), shape)
         if not p:
             raise RuntimeError(self.error())
         try:
@@ -119,7 +120,7 @@ class Net:
         self.a = a = meta['actor']
         cell = self.w['actor.embed.cell']                                              # 末尾补一行 0，给空格（id = -1）用
         self.cell = torch.cat([cell, torch.zeros(1, cell.shape[1], device=device)])
-        if meta.get('encoding') != 'riichi-4p-2612':
+        if meta.get('encoding') not in ('riichi-4p-2612', 'riichi-3p-2612'):
             raise RuntimeError('unsupported encoding ' + str(meta.get('encoding')))
         half = a['width'] // 2
         import numpy as np
@@ -198,12 +199,13 @@ def rot(x, cos, sin):
 
 
 class Engine:
-    def __init__(self, dll, model, bot, device, east=False):
+    def __init__(self, dll, model, bot, device, east=False, players=4):
         import torch
         torch.backends.cuda.matmul.allow_tf32 = False          # 和原生库一样用 FP32 累加，不用 TF32
         torch.backends.cudnn.allow_tf32 = False
         self.torch = torch
-        self.proj = Projector(dll)
+        self.proj = Projector(dll, players)
+        self.actions = 47 if players == 3 else 46
         self.net = Net(model, device)
         self.bot, self.east = bot, east
         import os
@@ -256,7 +258,7 @@ class Engine:
                 if f is None or not actions[f]:
                     res.append(None)
                     continue
-                L, R = merge([(m, float(logits[f][a])) for a, m in actions[f]])
+                L, R = merge([(m, float(logits[f][a])) for a, m in actions[f]], self.actions)
                 res.append({'L': L, 'R': R})
             out.append(res)
         return out, errors
@@ -268,12 +270,13 @@ def main():
     ap.add_argument('--model', required=True)
     ap.add_argument('--bot', default='B')
     ap.add_argument('--east', action='store_true')         # 东风战
+    ap.add_argument('--players', type=int, default=4)
     ap.add_argument('--device', default='auto')
     A = ap.parse_args()
     import torch
     want = A.device if A.device != 'auto' else ('cuda' if torch.cuda.is_available() else 'cpu')
     device = 'cuda:0' if want == 'cuda' else 'cpu'
-    eng = Engine(A.dll, A.model, A.bot, device, A.east)
+    eng = Engine(A.dll, A.model, A.bot, device, A.east, A.players)
     print(json.dumps({'ready': True, 'device': device, 'gpu': torch.cuda.get_device_name(0) if device != 'cpu' else None}), flush=True)
     for line in sys.stdin:
         if not line.strip():

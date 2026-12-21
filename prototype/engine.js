@@ -1,5 +1,6 @@
 'use strict';
-// 命令：prep <牌谱> <座位0-3> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
+// 三人麻将的牌谱走 lib/sanma.js，输出的写法相同（prep 多一个 players: 3），后面的步骤不用分两套
+// 命令：prep <牌谱> <座位> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
 const fs = require('fs'),
   C = require('./lib/core'),
   { M } = C,
@@ -8,12 +9,15 @@ const fs = require('fs'),
   X = require('./lib/edits'),
   { render } = require('./lib/render'),
   { table } = require('./lib/table'),
-  { replay } = require('./lib/replay');
+  { replay } = require('./lib/replay'),
+  S = require('./lib/sanma');
 const [, , cmd, a, b, c] = process.argv;
 const rd = f => JSON.parse(fs.readFileSync(f, 'utf8')),
   wr = (f, x) => fs.writeFileSync(f, JSON.stringify(x));
+const sanma = f => (s => s[0] == '{' && JSON.parse(s).format == S.FORMAT)(fs.readFileSync(f, 'utf8').trim());
 const MJ = ['m', 'p', 's'].flatMap(s => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => n + s)).concat([...'ESWNPFC']);
-if (cmd == 'prep') {
+if (cmd == 'prep' && sanma(a)) wr(c, { record: require('path').resolve(a), seat: +b, players: 3, rounds: S.load(a).rounds.map(r => S.prep(r, +b)) });
+else if (cmd == 'prep') {
   const G = load(a),
     seat = +b;
   wr(c, {
@@ -61,14 +65,17 @@ if (cmd == 'prep') {
   const P = rd(a);
   wr(
     b,
-    load(P.record).rounds.map((r, q) => replay(r, P.rounds[q].l)),
+    P.players == 3 ? S.load(P.record).rounds.map(r => S.replay(r, P.seat)) : load(P.record).rounds.map((r, q) => replay(r, P.rounds[q].l)),
   );
 } else {
   const P = rd(a),
-    R = load(P.record).rounds;
+    three = P.players == 3,
+    R = (three ? S : { load }).load(P.record).rounds,
+    E = three ? S : { ...X, table }; // 这几个命令只用到 factors、apply、safer、table，三人的写法和四人一样
   const at = q => {
-    const r = R[q.round],
-      l = P.rounds[q.round].l,
+    const r = R[q.round];
+    if (three) return [S.view(r.ev.slice(0, q.event), P.seat), P.seat]; // 事件号从 start_game 数起，比这里多 1
+    const l = P.rounds[q.round].l,
       i = P.rounds[q.round].map.findIndex(x => x >= q.event);
     return [C.view(r.ev, l, i), l];
   };
@@ -77,7 +84,7 @@ if (cmd == 'prep') {
     const out = [];
     for (const q of req) {
       const [v, l] = at(q),
-        { F, strip } = X.factors(v, l);
+        { F, strip } = E.factors(v, l);
       const all = [];
       let bad = false;
       for (let s = 0; s < 1 << F.length; s++) {
@@ -94,20 +101,20 @@ if (cmd == 'prep') {
   } else if (cmd == 'table')
     wr(
       c,
-      req.map(q => table(...at(q))),
+      req.map(q => E.table(...at(q))),
     );
   else if (cmd == 'safe')
     wr(
       c,
-      req.map(q => X.safer(...at(q), q.tile, q.keep)),
+      req.map(q => E.safer(...at(q), q.tile, q.keep)),
     );
   else if (cmd == 'whatif') {
     const [v, l] = at(req);
     wr(c, {
-      base: toMjai(v, l),
+      base: three ? S.wrap(v, l) : toMjai(v, l),
       cases: req.cases.map(x => {
         try {
-          return { ...x, j: X.apply(v, l, x.edits) };
+          return { ...x, j: E.apply(v, l, x.edits) };
         } catch (e) {
           return { ...x, error: e.message };
         }

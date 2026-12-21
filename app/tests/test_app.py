@@ -196,6 +196,7 @@ class 示例牌谱(unittest.TestCase):
 
         def east(last, scores, **more):
             b = object.__new__(Analysis)
+            b.players = 4
             b.R, b.record = [{'round': last, 'end': {'scores': scores}}], lambda: json.dumps({**j, **more})
             return b.east
         ok, low = [31000, 29000, 20000, 20000], [28000, 27000, 24000, 21000]
@@ -255,12 +256,13 @@ class 本机服务(unittest.TestCase):
         self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/hands/6/67/safe/4s/4s')[0], 400)
         self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/factors')[1]['left'], 0)
         code, ais = self.ask('GET', '/api/ais')
-        self.assertEqual((code, ais['selected'], ais['entries'][0]['name']), (200, [ais['entries'][0]['id']], 'Mortal 298k'))
+        four = ais['groups'][0]                              # 四人、三人麻将的 AI 分开选
+        self.assertEqual((code, [g['players'] for g in ais['groups']], four['selected'], ais['entries'][0]['name']), (200, [4, 3], [ais['entries'][0]['id']], 'Mortal 298k'))
         self.assertEqual(self.ask('POST', '/api/ais', {'selected': 'x'})[0], 400)
         self.assertEqual(ais['max'], 3)
         self.assertEqual(self.ask('POST', '/api/ais', {'selected': ['a', 'b', 'c', 'd']})[0], 400)   # 最多同时比较 3 个
         code, ais = self.ask('POST', '/api/ais', {'selected': ['nope', ais['entries'][0]['id']], 'bot': 'C'})
-        self.assertEqual((code, ais['selected'], ais['bot']), (200, [ais['entries'][0]['id']], 'C'))   # 找不到的忽略
+        self.assertEqual((code, ais['groups'][0]['selected'], ais['groups'][0]['bot']), (200, [ais['entries'][0]['id']], 'C'))   # 找不到的忽略
         code, o2 = self.ask('POST', f'/api/analyses/{o["id"]}/redo', {})
         self.assertEqual((code, o2['total'], o2['seat']), (200, o['total'], 2))
         self.assertEqual(self.ask('POST', '/api/analyses', {'demo': True, 'seat': 9})[0], 400)
@@ -305,7 +307,7 @@ class 第一次打开(unittest.TestCase):
         h.__enter__()
         self.addCleanup(h.__exit__)
         old = models._default_path
-        models._default_path = lambda: os.path.join(self.tmp.name, 'none.pth')
+        models._default_path = lambda players=4: os.path.join(self.tmp.name, 'none.pth')
         self.addCleanup(setattr, models, '_default_path', old)
 
     def ask(self, method, path, body=None, kind='application/octet-stream', **headers):
@@ -328,10 +330,10 @@ class 第一次打开(unittest.TestCase):
         self.assertEqual(len(whole) >> 20, st['setup']['size_mb'] - 1)                  # 界面说约 125 MB
         code, e = self.ask('POST', '/api/ais/import?name=' + 'x%20(1).pth', whole)
         self.assertEqual((code, e['name'], e['known'], e['problem'], e['sha256']), (200, 'Mortal 298k', True, None, service.WEIGHTS_SHA256))
-        self.assertEqual(self.left(), ['.index.json', 'x (1).pth'])
+        self.assertEqual(self.left(), ['.index-2.json', 'x (1).pth'])
         self.assertEqual(self.ask('GET', '/api/status')[1], {'problem': None, 'setup': None})
         self.assertEqual(self.ask('POST', '/api/ais/import?name=y.pth', whole)[1]['id'], e['id'])      # 同一份放两次，只留一份
-        self.assertEqual(self.left(), ['.index.json', 'x (1).pth'])
+        self.assertEqual(self.left(), ['.index-2.json', 'x (1).pth'])
 
     def test_坏文件说明原因且不留下(self):
         with open(os.path.join(service.ROOT, 'mortal_298k.pth'), 'rb') as h:
@@ -340,7 +342,7 @@ class 第一次打开(unittest.TestCase):
             for lang in ('zh', 'en', 'ja'):
                 code, r = self.ask('POST', f'/api/ais/import?lang={lang}&name={name}', body)
                 self.assertEqual((code, bool(r['error'])), (400, True), name)
-        self.assertEqual([x for x in self.left() if x != '.index.json'], [])
+        self.assertEqual([x for x in self.left() if x != '.index-2.json'], [])
         self.assertTrue(self.ask('GET', '/api/status')[1]['setup'])
 
     def test_别的网站不能塞文件(self):

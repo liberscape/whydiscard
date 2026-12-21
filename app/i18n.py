@@ -116,12 +116,15 @@ def unpack(x):
 
 # ---------- 算法层（Node）抛出的报错是纯中文，按模板认出来再翻译 ----------
 ENGINE = [
-    '{key} 不是有效的牌：{raw}（写法如 3m、5pr、E）', 'who 只能是 自家、下家、对面、上家，收到 {raw}', 'index 要从 0 开始的整数', '{who}没有立直，不用去掉',
+    '{key} 不是有效的牌：{raw}（写法如 3m、5pr、E）', 'who 只能是 {names}，收到 {raw}', 'index 要从 0 开始的整数', '{who}没有立直，不用去掉',
     'values 要有自家、下家、对面、上家四个整数', '点数不能是负数，并且要是 100 的倍数', '{who}已经立直，开局点数不能少于 1000',
     'strip 不能和别的改动混用；要去掉几项就都写进 names', 'strip 要写 names', '这一手不能剥离“{who}”，可以剥离的是：{names}', '这几项在这一手里没法干净地去掉',
     '没有写要改什么', '这张牌被鸣走了，不能换', '牌河没有这一张', '不认识的改动 {raw}', '改出来的牌谱不合法：{why}', '四家点数合计应为 {raw}', '{round} 牌谱不合法: {why}',
     '第5张{tile}', '第2张赤{tile}', '点数合计不对', '轮次不对', '摸切标记不对', '立直后手切', '重复立直', '点数不足1000立直', '副露后立直', '立直后副露', '副露对不上弃牌',
     '加杠找不到对应的碰', '不认识的记号 {raw}', '不支持的牌谱格式: {raw}', '改完以后，这一手已经做不了要比较的动作', '手里没有 {tile}', '手里没有{tile}',
+    # 三人麻将
+    '不是三人麻将的牌谱', '三人麻将里出现了吃', '三人麻将没有 {tile}', '牌山没牌了', '{key} 不是有效的牌：{raw}（写法如 3p、5pr、E）', 'values 要有自家、下家、上家三个整数', '三家点数合计应为 {raw}',
+    'count 要 0 到 4 的整数', '自己拔北的次数只能改少', '摸牌的次数不够，加不了这么多次拔北',
 ]
 _engine = [(t, re.compile(re.sub(r'\\\{(\w+)\\\}', r'(?P<\1>.+?)', re.escape(t)))) for t in ENGINE]
 
@@ -134,7 +137,7 @@ def from_engine(text):
             return join(T(x) for x in v.split('、'))
         if name == 'tile' and v in '东南西北白发中':
             return T(v + ('#风' if v in '东南西北' else '#牌'))
-        return T(v) if name in ('who', 'round', 'tile') else v
+        return T(v) if name in ('who', 'round', 'tile') or v in ('自家', '下家', '对面', '上家') else v
     for template, pattern in _engine:
         m = pattern.fullmatch(text)
         if m:

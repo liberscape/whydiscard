@@ -3,7 +3,7 @@ import { T } from './i18n.js';
 const INK = '#1d2b4f', RED = '#c8372d', GREEN = '#1c7a4a', BLUE = '#23539a';
 const NUM = '一二三四五六七八九', SUIT = { m: '万', p: '饼', s: '索' };
 const HONOR = { E: ['東', '东', INK], S: ['南', '南', INK], W: ['西', '西', INK], N: ['北', '北', INK], P: ['', '白', BLUE], F: ['發', '发', GREEN], C: ['中', '中', RED] };
-const ACTION = { reach: '立直', chi_low: '吃', chi_mid: '吃', chi_high: '吃', pon: '碰', kan: '杠', hora: '和', ryukyoku: '九种九牌', pass: '不鸣' };
+const ACTION = { reach: '立直', chi_low: '吃', chi_mid: '吃', chi_high: '吃', pon: '碰', kan: '杠', hora: '和', ryukyoku: '九种九牌', pass: '不鸣', kita: '拔北' };
 
 const glyph = (t, y, size, color) => `<text x="30" y="${y}" font-size="${size}" fill="${color}" text-anchor="middle" font-weight="700" font-family="'Noto Serif SC','Source Han Serif SC','STZhongsong','SimSun',serif">${t}</text>`;
 const pip = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><circle cx="${x}" cy="${y}" r="${r * .62}" fill="none" stroke="#fffdf6" stroke-width="${r * .2}"/><circle cx="${x}" cy="${y}" r="${r * .18}" fill="#fffdf6"/>`;

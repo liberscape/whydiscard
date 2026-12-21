@@ -64,12 +64,18 @@ def actual(ev, i, me):
                 return 38 if x < p[0] else 40 if x > p[1] else 39
             if t in ('ankan', 'kakan', 'daiminkan'):
                 return 42
+            if t == 'kita':
+                return 46
         return 45
     return None
 
 
 def candidates(P):
     """需要做选择的局面（由 libriichi 判定，和用哪个 AI 无关）：[{round, event, actual}]"""
+    if P.get('players') == 3:
+        import sanma
+
+        return [{'round': r, 'event': i, 'actual': actual(P['rounds'][r]['ev'], i, P['rounds'][r]['id'])} for r, i in sanma.candidates(P)]
     D = []
     for ri, r in enumerate(P['rounds']):
         s = PlayerState(r['id'])
@@ -81,8 +87,17 @@ def candidates(P):
     return D
 
 
+def fallback(P):
+    """没有指定 AI 时，用 config 里写的权重"""
+    if P.get('players') == 3:
+        import hakugin
+
+        return hakugin.default()
+    return default()
+
+
 def view(q, a):
-    """一个 AI 在一手里的看法。q：46 个动作的 logit（Mortal 是 Q 值），-inf 是不能做；整行 nan 表示这个 AI 在这里没给出选择"""
+    """一个 AI 在一手里的看法。q：各个动作的 logit（Mortal 是 Q 值），-inf 是不能做；整行 nan 表示这个 AI 在这里没给出选择"""
     if not np.isfinite(q).any():
         return None
     b = int(np.argmax(q))
@@ -99,7 +114,7 @@ def view(q, a):
 
 def decisions(P, ais=None, progress=None):
     """ais：要用的 AI，第一个是主 AI（决定哪些手算失误、哪些手要拆解）。多个 AI 时每一手另有 by：各 AI 的看法，顺序同 ais"""
-    ais = ais or [default()]
+    ais = ais or [fallback(P)]
     D, out = candidates(P), []
     if progress:
         progress(0)
@@ -290,15 +305,16 @@ def analyze(record, seat, tmp):
     f = os.path.join(tmp, 'prep.json')
     node('prep', record, seat, f)
     P = loadj(f)
-    D = decisions(P)
-    F = decompose(f, pick(P, D), tmp)
+    ais = [fallback(P)]
+    D = decisions(P, ais)
+    F = decompose(f, pick(P, D), tmp, ais)
     return f, P, D, F
 
 
 def report(P, D, F):
     L = []
     same = sum(d['actual'] == d['best'] for d in D)
-    L.append(f"决策 {len(D)}，与 Mortal 一致 {same/len(D):.1%}\n\n## 明显失误（AI 把握>50%、你那张<10%）")
+    L.append(f"决策 {len(D)}，与 AI 一致 {same/len(D):.1%}\n\n## 明显失误（AI 把握>50%、你那张<10%）")
     for d in sorted(D, key=lambda d: -(d['gap'] or 0)):
         if d['p_actual'] < 0.1 and d['p_best'] > 0.5 and d['actual'] != d['best']:
             T = (P['rounds'][d['round']]['info'].get(str(d['event'])) or {}).get('tiles', {})

@@ -142,7 +142,7 @@ def program():
     core = ROOT / 'prototype' / 'node_modules' / '@kobalab' / 'majiang-core'
     for n in ('package.json', 'LICENSE', 'lib'):
         copy(core / n, proto / 'node_modules' / '@kobalab' / 'majiang-core' / n)
-    for n in ('libriichi.pyd', 'nazekiru_janri.dll'):
+    for n in ('libriichi.pyd', 'sanma/libriichi.pyd', 'nazekiru_janri.dll'):
         copy(ROOT / 'vendor' / n, APP / 'vendor' / n)
     copy(ROOT / 'userscript' / 'majsoul_record_saver.user.js', APP / 'userscript' / 'majsoul_record_saver.user.js')
     copy(fetch('node.exe'), APP / 'node' / 'node.exe')
@@ -215,7 +215,7 @@ def launcher():
 def compile_all():
     """预先编译好，第一次打开更快；安装后不往程序文件夹里写东西"""
     say('预编译')
-    run(APP / 'python' / 'python.exe', '-X', 'utf8', '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash',
+    run(APP / 'python' / 'python.exe', '-X', 'utf8', '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash', '-s', APP,      # -s：不把本机的文件夹写进去
         APP / 'lib', APP / 'app', APP / 'prototype')
 
 
@@ -263,6 +263,10 @@ def check():
     for p in APP.rglob('*'):
         if p.suffix in ('.pth', '.pt', '.safetensors') or p.name == 'llm.json' or 'private' in p.relative_to(APP).parts:
             raise SystemExit(f'不该放进安装包：{p}')
+    here = [x.lower().encode() for p in (Path.home(), ROOT) for x in (str(p), p.as_posix())]
+    mine = [str(f.relative_to(APP)) for f in APP.rglob('*') if f.suffix in ('.exe', '.dll', '.pyd', '.pyc') and any(x in f.read_bytes().lower() for x in here)]
+    if mine:                                                                # 自己用没关系，要公开给别人就得处理
+        say(f'注意：{len(mine)} 个文件里写着这台电脑的文件夹路径（可能含用户名）：{"、".join(mine[:5])}。去掉的办法见 docs/技术说明.md 的“打包”')
     total = sum(f.stat().st_size for f in APP.rglob('*') if f.is_file())
     say(f'{len(files)} 个库依赖齐全；程序文件夹 {total / 2**20:.0f} MB')
 

@@ -56,6 +56,14 @@ def arch(m, d=None, ver=None):
     return {'version': by_shape, 'channels': int(conv0.shape[0]), 'blocks': blocks}
 
 
+def hakugin_info(m):
+    """Hakugin（白銀，三人麻将）V8 的主干参数 → 结构；不是就返回 None"""
+    m = {k.removeprefix('_orig_mod.'): v for k, v in m.items()}
+    if not {'suit_stem.weight', 'honor_stem.weight', 'suit_pos'} <= set(m) or m['suit_stem.weight'].shape[1] != 780:
+        return None
+    return {'version': 8, 'channels': int(m['suit_stem.weight'].shape[0]), 'blocks': 1 + max(int(k.split('.')[1]) for k in m if k.startswith('blocks.'))}
+
+
 def mikiri_header(path):
     """读 safetensors 文件头里 Mikiri 写的说明；不是 Mikiri 的模型返回 None"""
     try:

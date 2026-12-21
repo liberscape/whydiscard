@@ -10,9 +10,10 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# 编译进两个库的 Rust 包：名字 → (Cargo.toml, 说明)
+# 编译进三个库的 Rust 包：名字 → (Cargo.toml, 说明)
 CRATES = {
     'libriichi': (ROOT / 'vendor' / 'Mortal' / 'libriichi' / 'Cargo.toml', 'libriichi.pyd'),
+    'sanma': (ROOT / 'vendor' / 'hakugin' / 'libriichi' / 'Cargo.toml', 'sanma/libriichi.pyd'),      # 三人麻将
     'janri': (ROOT / 'prototype' / 'janri' / 'Cargo.toml', 'nazekiru_janri.dll'),
 }
 OURS = {'libriichi', 'nazekiru-janri', 'janri-core', 'janri-nn', 'janri-obs', 'janri-shanten'}      # 许可证另外单独放
@@ -53,7 +54,7 @@ def rust(out):
             for f in files:
                 t = '\n'.join(x.rstrip() for x in f.read_text(encoding='utf-8', errors='replace').strip().splitlines())
                 texts.setdefault(t, []).append(f'{name} {version} / {f.name}')
-    body = ['Rust crates compiled into libriichi.pyd and nazekiru_janri.dll.', '']
+    body = ['Rust crates compiled into libriichi.pyd, sanma/libriichi.pyd and nazekiru_janri.dll.', '']
     body += [f'{lib:22} {name} {version}  [{lic}]' for lib, name, version, lic in sorted(set(rows))]
     if missing:
         body += ['', 'These packages ship no license file of their own; their declared license is listed above and its standard text appears below:',
@@ -70,6 +71,8 @@ def collect(app, cache):
     out.mkdir(exist_ok=True)
     for name, src in {
         'Mortal.txt': ROOT / 'vendor' / 'Mortal' / 'LICENSE',
+        'Hakugin.txt': ROOT / 'vendor' / 'hakugin' / 'LICENSE',
+        'Hakugin-NOTICE.txt': ROOT / 'vendor' / 'hakugin' / 'NOTICE.md',
         'Janri.txt': ROOT / 'vendor' / 'Janri' / 'LICENSE',
         'Mikiri.txt': ROOT / 'vendor' / 'mikiri' / 'LICENSE',
         'majiang-core.txt': ROOT / 'prototype' / 'node_modules' / '@kobalab' / 'majiang-core' / 'LICENSE',

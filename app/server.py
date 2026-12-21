@@ -40,7 +40,7 @@ def _analysis(id_):
 def _new(text, seat, remember=False):
     for b in list(analyses.values()):       # 新的分析一开始就要全部 CPU
         b.pause()
-    return Analysis(text, seat, remember=bool(remember) and text != _demo())     # 示例不进牌谱记录
+    return Analysis(text, seat, remember=bool(remember) and text not in (_demo(), _demo('3p')))     # 示例不进牌谱记录
 
 
 def _focus(a):
@@ -95,15 +95,17 @@ def _int(v):
 def _ais(force=False):
     """设置里“日麻 AI”一节要的全部内容"""
     entries = models.scan(force)
-    chosen = models.chosen(entries)
-    return {'folder': str(models.folder()), 'entries': entries, 'selected': [e['id'] for e in chosen], 'bot': models.settings()['bot'],
-            'bots': models.bots(entries), 'sources': models.SOURCES, 'estimate': models.estimate(chosen), 'cost': models.COST, 'max': models.MAX,
+
+    def group(players):                    # 四人和三人麻将的 AI 不通用，分开选
+        chosen = models.chosen(entries, players)
+        return {'players': players, 'selected': [e['id'] for e in chosen], 'bot': models.bot(players), 'bots': models.bots(entries, players), 'estimate': models.estimate(chosen)}
+    return {'folder': str(models.folder()), 'entries': entries, 'groups': [group(4), group(3)], 'sources': models.SOURCES, 'cost': models.COST, 'max': models.MAX,
             'components': components.status(), 'components_dir': str(components.root())}
 
 
 def _save_ais(q):
     try:
-        models.save(q.get('selected'), q.get('bot'))
+        models.save(q.get('selected'), q.get('bot'), q.get('players', 4))
     except ValueError:
         raise UserError(T('请求格式不对')) from None
     _spare()
@@ -155,9 +157,13 @@ def _redo(id_, remember=False):
     return _add(_new(old.record(), old.seat, remember))
 
 
-def _demo():
-    with open(service.DEMO, encoding='utf-8') as h:
+def _demo(which=None):
+    with open(service.DEMO_3P if which == '3p' else service.DEMO, encoding='utf-8') as h:
         return h.read()
+
+
+def _text(q):
+    return _demo(q['demo']) if q.get('demo') else str(q.get('text', ''))
 
 
 def _trace(id_):
@@ -187,8 +193,8 @@ GET = [
 POST = [
     (r'/api/show', lambda q: _show()),
     (r'/api/ui', _save_ui),
-    (r'/api/inspect', lambda q: service.parse_record(_demo() if q.get('demo') else str(q.get('text', '')))),
-    (r'/api/analyses', lambda q: _add(_new(_demo() if q.get('demo') else str(q.get('text', '')), q.get('seat'), q.get('remember')))),
+    (r'/api/inspect', lambda q: service.inspect(_text(q))),
+    (r'/api/analyses', lambda q: _add(_new(_text(q), q.get('seat'), q.get('remember')))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
     (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'), q.get('given') is not False)),

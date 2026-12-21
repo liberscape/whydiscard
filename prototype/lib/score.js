@@ -117,4 +117,4 @@ function scores(board, round) {
     return score(board, round, { l: at(w), tsumo: w.tsumo, tile: w.pai[1] + w.pai[0], from }, round.res.delta[w.seat], extra);
   });
 }
-module.exports = { scores, NAME };
+module.exports = { scores, NAME, named, basic, up, LIMIT };
