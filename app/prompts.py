@@ -3,6 +3,7 @@
 改一种语言时，另外两种要一起改。PLAN / WRITE 里的 {"op":…} 是引擎的固定写法，不翻译；<AI> 换成主 AI 的名字。
 PLAN 里的 <SEATS>、<WHO>、<TILE>、<IND>、<KITA> 随几人麻将变，见 SEATS；三人麻将另附 SANMA。
 """
+import re
 
 DEFAULT = {
     'zh': '''你是日麻复盘助手，帮玩家弄清某一手牌里各种因素的轻重。
@@ -42,7 +43,7 @@ PLAN = {
  "检验":[{"想弄清":"……","改动":[……],"理由成立时":"A 或 B","预测":{"方向":"A 或 B 或 不明显","大小":"小 或 中 或 大"}}],
  "没法检验的部分":"理由里无法靠改牌谱检验的内容，没有就写空字符串"}
 - “理由成立时”：如果玩家的理由（或你的猜想）是对的，这样改动之后 AI 会往哪边移动。例：玩家因为某个条件才选 A，去掉这个条件后应当移向 B。类型是“如果”时写空字符串。
-- “预测”是你自己的判断，可以和理由不一致。大小：小是 0.5 以内，中是 0.5 到 2，大是 2 以上。
+- “预测”是你自己的判断，可以和理由不一致。大小：小是 <CLEAR> 以内，中是 <CLEAR> 到 <LARGE>，大是 <LARGE> 以上。
 - 优先检验玩家亲口说的每一点，一点一个检验。最多 <MAX> 个。
 - 和这一手无关、或完全没法检验时，“检验”写空数组，并在“没法检验的部分”说明。
 - 所有文字用中文写。''',
@@ -62,7 +63,7 @@ Output only one JSON object and nothing else:
  "tests":[{"question":"...","edits":[...],"if_reason_holds":"A or B","prediction":{"direction":"A or B or unclear","size":"small or medium or large"}}],
  "untestable":"whatever in the reason cannot be tested by editing the log; empty string if nothing"}
 - "if_reason_holds": if the player's reason (or your hypothesis) is right, which way the AI should move after this edit. Example: if the player chose A only because of some condition, removing it should move the AI toward B. For what-if, write an empty string.
-- "prediction" is your own judgment and may disagree with the reason. Sizes: small is under 0.5, medium is 0.5 to 2, large is over 2.
+- "prediction" is your own judgment and may disagree with the reason. Sizes: small is under <CLEAR>, medium is <CLEAR> to <LARGE>, large is over <LARGE>.
 - First test each point the player actually made, one test per point. At most <MAX> tests.
 - If it is unrelated to this decision or cannot be tested at all, make "tests" an empty array and explain in "untestable".
 - Write all text in English.''',
@@ -82,7 +83,7 @@ JSON オブジェクトを一つだけ出力し、ほかには何も書かない
  "検証":[{"確かめたいこと":"……","変更":[……],"理由が正しければ":"A または B","予測":{"方向":"A または B または 不明確","大きさ":"小 または 中 または 大"}}],
  "検証できない部分":"牌譜を変えても検証できない内容。なければ空文字列"}
 - 「理由が正しければ」：プレイヤーの理由（またはあなたの仮説）が正しい場合、この変更で AI がどちらに動くはずか。例：ある条件があるから A を選んだのなら、その条件を除くと B に動くはずです。種類が「もし」のときは空文字列にします。
-- 「予測」はあなた自身の判断で、理由と食い違っても構いません。大きさは、小が 0.5 未満、中が 0.5 から 2、大が 2 以上です。
+- 「予測」はあなた自身の判断で、理由と食い違っても構いません。大きさは、小が <CLEAR> 未満、中が <CLEAR> から <LARGE>、大が <LARGE> 以上です。
 - プレイヤーが実際に述べた点を優先し、一つの点につき一つの検証にします。最大 <MAX> 個。
 - この一手と無関係か、まったく検証できないときは「検証」を空の配列にし、「検証できない部分」で説明してください。
 - 文章はすべて日本語で書いてください。''',
@@ -112,7 +113,7 @@ WRITE = {
 {"结论":"<VERDICTS>","起作用的":["……"],"讲解":"……"}
 程序会逐条检查，不合格会退回：
 - 讲解里的每个数字都必须原样出现在给出的事实里（复述玩家自己说过的数字也可以），可以四舍五入到一位小数；不要自己相加、相减或换算。个数请用汉字（两家、三项）。
-- 绝对值小于 0.5 一律说“影响不明显”，不得当作原因。带“注意”的要素例外：可以说只去掉它时合计变成多少，同时说明它平均下来不明显、要看别的要素在不在。
+- 绝对值小于 <CLEAR> 一律说“影响不明显”，不得当作原因。带“注意”的要素例外：可以说只去掉它时合计变成多少，同时说明它平均下来不明显、要看别的要素在不在。
 - “起作用的”只能从这里选，没有就写空数组：<NAMES>
 - 不写百分之几、几成、几倍，不写胜率、放铳率。数值叫“评分差”或“影响”，它是 <AI> 这个 AI 的偏好，不是得点，也不是标准答案。
 - 不要自己算进张、向听、安全牌或待牌，只能引用事实里有的。
@@ -123,7 +124,7 @@ All numbers below come from the program's reruns. Positive leans toward A, negat
 {"verdict":"<VERDICTS>","active":["..."],"explanation":"..."}
 The program checks every point and sends it back if it fails:
 - Every number in the explanation must appear in the given facts (repeating a number the player wrote is fine); you may round to one decimal. Do not add, subtract or convert numbers yourself. Write counts as words (two players, three factors).
-- Anything with an absolute value under 0.5 must be described as having "no clear effect" and must not be given as a reason. Factors with a "note" are the exception: you may say what the total becomes when only that factor is removed, while making clear that its average effect is small and depends on the other factors.
+- Anything with an absolute value under <CLEAR> must be described as having "no clear effect" and must not be given as a reason. Factors with a "note" are the exception: you may say what the total becomes when only that factor is removed, while making clear that its average effect is small and depends on the other factors.
 - "active" may only contain items from this list; use an empty array if there are none: <NAMES>
 - Do not write percentages of influence, "half", "twice" or similar ratios, win rates or deal-in rates. Call the numbers "rating gap" or "effect". They are the preferences of <AI>, the AI used here, not points and not the right answer.
 - Do not work out ukeire, shanten, safe tiles or waits yourself; only quote what is in the facts.
@@ -134,7 +135,7 @@ The program checks every point and sends it back if it fails:
 {"結論":"<VERDICTS>","効いた要素":["……"],"解説":"……"}
 プログラムが一つずつ検査し、通らなければ差し戻します：
 - 解説に書く数値は、すべて与えられた事実にあるものに限ります（プレイヤー自身が書いた数値を繰り返すのは構いません）。小数第一位への四捨五入は構いません。自分で足し引きや換算をしないでください。個数は漢数字で書いてください（二人、三つ）。
-- 絶対値が 0.5 未満のものは必ず「はっきりした影響はない」と書き、理由にしてはいけません。「注意」が付いた要素だけは例外で、それだけを除くと合計がいくつになるかを書けます。その場合は、平均では影響が小さく、ほかの要素の有無によって変わることも書いてください。
+- 絶対値が <CLEAR> 未満のものは必ず「はっきりした影響はない」と書き、理由にしてはいけません。「注意」が付いた要素だけは例外で、それだけを除くと合計がいくつになるかを書けます。その場合は、平均では影響が小さく、ほかの要素の有無によって変わることも書いてください。
 - 「効いた要素」は次の中からだけ選び、なければ空の配列にします：<NAMES>
 - 何割、何倍、半分などの比率や、和了率・放銃率は書かないでください。数値は「評価差」または「影響」と呼びます。使った AI（<AI>）の好みであり、得点でも模範解答でもありません。
 - 受け入れ・向聴数・安全牌・待ちを自分で計算せず、事実にあるものだけを引用してください。
@@ -192,15 +193,23 @@ def local(x, lang):
 def word(x):
     """选项词换回内部写法；认不出就返回空字符串"""
     x = str(x or '').strip().lower().rstrip('.。')
-    return _read_word.get(x) or next((k for w, k in _read_word.items() if len(w) > 1 and w in x), '')
+    if hit := _read_word.get(x):
+        return hit
+    if m := re.match(r'([小中大])(?:[\s（(，,：:\-]|$)', x):
+        return m.group(1)
+    return next((k for w, k in _read_word.items() if len(w) > 1 and w in x), '')
 
 
 def plan(lang, players, **args):
     """第一步的提示词"""
+    args.setdefault('CLEAR', '0.5')
+    args.setdefault('LARGE', '2')
     return fill(PLAN[lang], **SEATS[players][lang], **args) + (SANMA[lang] if players == 3 else '')
 
 
 def fill(template, **args):
+    args.setdefault('CLEAR', '0.5')
+    args.setdefault('LARGE', '2')
     for k, v in args.items():
         template = template.replace(f'<{k}>', v)
     return template

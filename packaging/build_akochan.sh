@@ -28,7 +28,7 @@ cp -r "$SRC"/. "$WORK"/
 rm -rf "$WORK/.git"
 cd "$WORK"
 mkdir -p obj share/obj ai_src/obj ai_src/learn/obj
-FLAGS="-g -MMD -MP -std=c++11 -O3 -fopenmp -DWINSTD -include cstdint"
+FLAGS="-MMD -MP -std=c++11 -O3 -fopenmp -DWINSTD -include cstdint"
 # NPROCS：Akochan 每次计算用的线程数（编译时定死），8 在多数电脑上合适
 make -C ai_src -j8 CFLAGS="$FLAGS -DNPROCS=8" LIBS="-lws2_32" ai.dll
 g++ -std=c++11 -O2 -fopenmp -DWINSTD -include cstdint -I. "$HERE/prototype/akochan_host/host.cpp" share/*.cpp -L. -lai -lws2_32 -o akochan_host.exe

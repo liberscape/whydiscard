@@ -26,7 +26,7 @@ def read(p):
 
 
 PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(APP, '*.py'))}
-JS = {p: read(os.path.join(APP, 'web', p)) for p in ('app.js', 'tiles.js', 'i18n.js', 'store.js')}
+JS = {os.path.basename(p): read(p) for p in sorted(glob.glob(os.path.join(APP, 'web', '*.js')))}
 SCORE = read(os.path.join(service.ROOT, 'prototype', 'lib', 'score.js'))
 SANMA = read(os.path.join(service.ROOT, 'prototype', 'lib', 'sanma.js'))
 ENGINE_PY = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(service.ROOT, 'prototype', 'py', '*.py'))}
@@ -114,6 +114,8 @@ class 对照表(unittest.TestCase):
         for x in [*models.KNOWN.values(), *models.SOURCES]:
             if x.get('note'):
                 self.assertIn(x['note'], CATALOG)
+            if KANA_HAN.search(x['license']):
+                self.assertIn(x['license'], CATALOG)
         for problem in ('不是 Mikiri（Miai）格式的模型', '找不到 Mikiri 引擎：把 Mikiri 的 win-x64.zip（或解压后的文件夹）放进模型文件夹', '不支持这个人数的麻将模型', '找不到三人麻将的引擎 sanma/libriichi.pyd，这一版软件可能不完整'):
             self.assertIn(problem, CATALOG)
 

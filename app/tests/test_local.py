@@ -14,7 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from app import __main__ as start
-from app import components, local, net, server, service, update, window
+from app import components, i18n, local, net, server, service, update, window
+from app.i18n import T
 from app.server import make_server
 from app.tests.test_app import _home
 
@@ -60,6 +61,22 @@ class 界面设置(临时目录):
         self.assertEqual(local.ui(), {'settings': None, 'layout': None, 'lang': None})
 
     @unittest.skipUnless(shutil.which('node'), '没有 Node')
+    def test_同时存同一个文件也不出错(self):
+        f, wrong = local.home() / 'x.json', []
+
+        def work(n):
+            for i in range(40):
+                try:
+                    local.write_json(f, {'n': [n] * 2000})
+                except OSError as e:
+                    wrong.append(e)
+
+        ts = [threading.Thread(target=work, args=(n,)) for n in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(wrong, [])
+        self.assertEqual(len(set(local.read_json(f)['n'])), 1)
+
     def test_以前存在浏览器里的设置会搬过来(self):
         store = os.path.join(self.tmp.name, 'store.mjs')
         shutil.copy(os.path.join(service.ROOT, 'app', 'web', 'store.js'), store)
@@ -94,8 +111,10 @@ class 端口(临时目录):
                 s = start.bind(None, use_window)
                 self.assertNotEqual(s.server_address[1], start.DEFAULT_PORT)
                 s.server_close()
-            with mock.patch.object(start, 'DEFAULT_PORT', 12345), self.assertRaises(PermissionError):   # 使用者自己指定的端口：说清楚，不偷偷换
-                start.bind(12345, False)
+            with mock.patch.object(start, 'DEFAULT_PORT', 12345):
+                for use_window in (False, True):                                       # 使用者自己指定的端口：不管什么模式都不偷偷换
+                    with self.assertRaises(PermissionError):
+                        start.bind(12345, use_window)
 
     def test_默认端口被别的程序占着(self):
         with socket.socket() as other:
@@ -244,6 +263,20 @@ class 组件(临时目录):
         with mock.patch.object(components, '_uv', side_effect=RuntimeError('到这一步了')), self.assertRaisesRegex(RuntimeError, '到这一步了'):
             components._install_riichilm('cpu')
 
+    def test_报错能跟着界面语言变(self):
+        busy = T('已经有一个组件在安装')
+        with mock.patch.dict(components.JOB, done=False), self.assertRaises(service.UserError) as e:
+            server._component(components.install, 'riichilm', 'cpu')
+        self.assertEqual([i18n.render(e.exception.args[0], x) for x in i18n.LANGS], [i18n.render(busy, x) for x in i18n.LANGS])
+        with mock.patch.object(components, '_install_riichilm', side_effect=RuntimeError(T('{p} 里的文件正被占用，没法替换。请重新启动“为何切”再试一次。', p='X'))):
+            components.install('riichilm', 'cpu')
+            for _ in range(100):
+                if components.JOB.get('done'):
+                    break
+                time.sleep(.05)
+        self.assertIn('X', components.JOB['error'])
+        self.assertNotRegex(i18n.render(components.JOB, 'en')['error'], '[一-鿿]')
+
     def test_失败时原来的还能用(self):
         def broken(cmd, *a, **k):
             if 'pip' in cmd:
@@ -253,17 +286,34 @@ class 组件(临时目录):
         self.assertEqual(components.riichilm()['variant'], 'cpu')
 
     def test_安装版给PyTorch带上运行库(self):
-        exe = os.path.join(self.tmp.name, 'python.exe')
+        # 真实安装包布局：WhyDiscard.exe 在根目录，VC 运行库在 python/ 子目录里
+        app_root = os.path.join(self.tmp.name, 'app_root')
+        py_dir = os.path.join(app_root, 'python')
+        os.makedirs(py_dir)
+        exe = os.path.join(app_root, 'WhyDiscard.exe')
         for n in components.VC_RUNTIME:
-            with open(os.path.join(self.tmp.name, n), 'w') as h:
+            with open(os.path.join(py_dir, n), 'w') as h:
                 h.write(n)
 
         def run(cmd, *a, **k):
             if components.TORCH in cmd:
                 os.makedirs(components.root() / 'riichilm-new' / 'venv' / 'Lib' / 'site-packages' / 'torch' / 'lib')
-        with mock.patch.object(service, 'PACKAGED', True), mock.patch.object(components.sys, 'executable', exe):
+        with mock.patch.object(service, 'PACKAGED', True), mock.patch.object(service, 'ROOT', app_root), mock.patch.object(components.sys, 'executable', exe):
             self.install(run)
         self.assertEqual({f.name for f in (self.c / 'venv' / 'Lib' / 'site-packages' / 'torch' / 'lib').iterdir()}, set(components.VC_RUNTIME))
+        self.assertIn('size_gb', json.loads((self.c / 'component.json').read_text(encoding='utf-8')))
+
+    def test_安装失败也清理uv缓存(self):
+        cache = components.root() / '.uv-cache'
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / 'big.bin').write_bytes(b'x')
+        with mock.patch.object(components, '_install_riichilm', side_effect=RuntimeError('断网')):
+            components.install('riichilm', 'cpu')
+            for _ in range(100):
+                if components.JOB.get('done'):
+                    break
+                time.sleep(.05)
+        self.assertFalse(cache.exists())
 
     def test_装好才换上去(self):
         self.install(lambda cmd, *a, **k: None)

@@ -2,7 +2,7 @@
 
 [中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-When you open a four-player or three-player replay, the script saves the game as `majsoul_<id>.json`. Drop that file into WhyDiscard to analyse it.
+When you open a four-player or three-player replay, the script saves the game as `majsoul_<id>.json`. Drop that file into WhyDiscard to analyze it.
 
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) browser extension.
 2. **Allow it to run scripts.** On your browser's extensions page, open Tampermonkey's Details and turn on "Allow User Scripts". Since Chrome 138 it is off by default, and without it the script will not run at all.

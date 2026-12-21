@@ -183,7 +183,25 @@ def _piece(choice):
     return content, d.get('reasoning_content') or d.get('reasoning') or ''
 
 
-def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=lambda: False):
+def abort_response(r):
+    """从另一个线程断开正在读的连接，读的那边马上出错结束。
+    r.close() 和 sock.close() 都不行：前者要等正在进行的读取（可能要两分钟），后者在有人读时并不真的关"""
+    sock = getattr(getattr(getattr(r, 'fp', None), 'raw', None), '_sock', None)
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        fd = sock.detach()
+        if fd >= 0:
+            socket.close(fd)
+    except OSError:
+        pass
+
+
+def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=lambda: False, on_open=None):
     """发一次请求，边收边回报。返回 {text, thinking, tokens, estimated, seconds, model, finish}"""
     redact = lambda s: s.replace(cfg['key'], '***') if cfg['key'] else s
     prompt = sum(estimate(m['content']) for m in messages)
@@ -198,42 +216,56 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
                 raise LLMError(_explain(e.code, redact(_detail(text)))) from None
             del body['stream_options']     # 有的服务商不认识这个参数
             r = _open(cfg, body)
-        with r:
-            if 'json' in r.headers.get_content_type():             # 不支持流式，一次给完
-                lines = [b'data: ' + r.read()]
-            else:
-                lines = r
-            for line in lines:
-                if cancelled():
-                    raise Cancelled(T('使用者停止了这次提问'))
-                line = line.strip()
-                if not line.startswith(b'data:'):
-                    continue
-                data = line[5:].strip()
-                if data == b'[DONE]':
-                    break
-                j = json.loads(data)
-                if j.get('error'):
-                    raise LLMError(T('服务商中途报错：{text}', text=redact(_detail(data.decode('utf-8', 'replace')))))
-                usage, model = j.get('usage') or usage, j.get('model') or model
-                for c in (j.get('choices') or [])[:1]:
-                    a, b = _piece(c)
-                    raw, thinking, finish = raw + a, thinking + b, c.get('finish_reason') or finish
-                    if a or b:
-                        text, inner = _split_think(raw)
-                        progress(text, thinking or inner)
-                if prompt + estimate(raw + thinking) > budget:
-                    finish = 'budget'
-                    break
+        if on_open:
+            on_open(r)
+        try:
+            with r:
+                if 'json' in r.headers.get_content_type():             # 不支持流式，一次给完
+                    lines = [b'data: ' + r.read()]
+                else:
+                    lines = r
+                for line in lines:
+                    if cancelled():
+                        raise Cancelled(T('使用者停止了这次提问'))
+                    line = line.strip()
+                    if not line.startswith(b'data:'):
+                        continue
+                    data = line[5:].strip()
+                    if not data:                                       # OpenRouter 等中转服务发的空 SSE 心跳
+                        continue
+                    if data == b'[DONE]':
+                        break
+                    j = json.loads(data)
+                    if j.get('error'):
+                        raise LLMError(T('服务商中途报错：{text}', text=redact(_detail(data.decode('utf-8', 'replace')))))
+                    usage, model = j.get('usage') or usage, j.get('model') or model
+                    for c in (j.get('choices') or [])[:1]:
+                        a, b = _piece(c)
+                        raw, thinking, finish = raw + a, thinking + b, c.get('finish_reason') or finish
+                        if a or b:
+                            text, inner = _split_think(raw)
+                            progress(text, thinking or inner)
+                    if prompt + estimate(raw + thinking) > budget:
+                        finish = 'budget'
+                        break
+        finally:
+            if on_open:
+                on_open(None)
     except urllib.error.HTTPError as e:
         raise LLMError(_explain(e.code, redact(_detail(e.read(4000).decode('utf-8', 'replace'))))) from None
     except (TimeoutError, socket.timeout):
+        if cancelled():
+            raise Cancelled(T('使用者停止了这次提问')) from None
         raise LLMError(T('等了 {n} 秒没有回应，请稍后再试。', n=TIMEOUT)) from None
     except urllib.error.URLError as e:
+        if cancelled():
+            raise Cancelled(T('使用者停止了这次提问')) from None
         if isinstance(e.reason, (TimeoutError, socket.timeout)):
             raise LLMError(T('连接超时，请检查网络或代理。')) from None
         raise LLMError(T('连不上 {host}，请检查网络、代理或接口地址。', host=urlsplit(cfg['base_url']).netloc)) from None
     except (OSError, ValueError) as e:
+        if cancelled():
+            raise Cancelled(T('使用者停止了这次提问')) from None
         raise LLMError(T('服务商的回应中断或格式不对（{e}）。请检查接口地址，或稍后再试。', e=type(e).__name__)) from None
     text, inner = _split_think(raw)
     tokens = (usage or {}).get('total_tokens') or sum((usage or {}).get(k) or 0 for k in ('prompt_tokens', 'completion_tokens'))

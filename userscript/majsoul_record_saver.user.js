@@ -3,7 +3,7 @@
 // @name:en      Mahjong Soul game log saver (Unity client)
 // @name:ja      雀魂 牌譜自動保存（Unity 版）
 // @namespace    riichi-factor-review
-// @version      0.5.0
+// @version      0.5.1
 // @description  打开四人或三人牌谱回放时，自动把牌局过程存成 .json。只读取牌谱回复，不发送任何请求，不记录登录信息。
 // @description:en  Saves the game as .json when you open a four-player or three-player replay. Only reads the replay response; sends no requests and records no login details.
 // @description:ja  四人打ち・三人打ちの牌譜を開くと、対局内容を .json で自動保存します。牌譜の応答を読むだけで、リクエストは送らず、ログイン情報も記録しません。
@@ -20,7 +20,7 @@
   'use strict';
   const td = new TextDecoder();
   // 提示文字跟随浏览器语言；新增文字要三种一起写
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
   const LANG = (navigator.language || 'zh').slice(0, 2), TEXT = {
     '牌谱保存脚本已启动，打开牌谱就会自动保存': ['Game log saver is running. Open a replay to save it', '牌譜保存スクリプトが動作中です。牌譜を開くと自動で保存します'],
     '数据截断': ['the data is cut off', 'データが途中で切れています'],
@@ -50,7 +50,7 @@
     return o;
   }
   const sgn = v => Number(BigInt.asIntN(64, v));
-  const packed = b => { const r = []; let i = 0; while (i < b.length) { let v = 0n, s = 0n; for (;;) { const c = b[i++]; v |= BigInt(c & 127) << s; s += 7n; if (c < 128) break; } r.push(sgn(v)); } return r; };
+  const packed = b => { const r = []; let i = 0; while (i < b.length) { let v = 0n, s = 0n; for (;;) { const c = b[i++]; if (c === undefined) throw Error(T('数据截断')); v |= BigInt(c & 127) << s; s += 7n; if (c < 128) break; } r.push(sgn(v)); } return r; };
   const S = (f, n) => f.filter(x => x[0] === n && x[1] === 2).map(x => td.decode(x[2]));
   const I = (f, n) => { const x = f.filter(x => x[0] === n); if (!x.length) return 0; return x[0][1] === 0 ? sgn(x[0][2]) : x.flatMap(y => packed(y[2])); };
   const L = (f, n) => { const x = I(f, n); return Array.isArray(x) ? x : x === 0 && !f.some(y => y[0] === n) ? [] : f.filter(y => y[0] === n).map(y => sgn(y[2])); };

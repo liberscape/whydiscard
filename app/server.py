@@ -20,32 +20,41 @@ MAX_WEIGHTS = 8 * 1024 ** 3
 TEXTS = {'/LICENSE.txt': 'LICENSE', '/THIRD_PARTY_NOTICES.txt': 'THIRD_PARTY_NOTICES.md'}      # 许可证和第三方声明，“关于”里点开看
 KEEP = 5                                   # 内存里最多保留最近几次分析
 analyses = {}
-_opening = threading.Lock()
+_opening = threading.Lock()                # 同时只打开一份记录。打开时要等推理的锁（service._lock），所以拿着推理的锁时不能再来要它，也不能拿它护着 analyses
+_shelf = threading.Lock()                  # 只护着 analyses 的增删，拿着它时不做别的事
+
+
+def _open_now():
+    with _shelf:
+        return list(analyses.values())
 
 
 def _analysis(id_):
     """内存里没有的，从牌谱记录里打开"""
-    if id_ not in analyses:
+    a = analyses.get(id_)
+    if a is None:
         with _opening:
-            if id_ not in analyses:
+            a = analyses.get(id_)
+            if a is None:
                 x = history.load(id_)
                 if x is None:
                     raise UserError(T('这次分析已经关闭，请重新导入牌谱。'))
-                for b in list(analyses.values()):
+                for b in _open_now():
                     b.pause()
-                _keep(Analysis(x['record'], x['seat'], saved=x))
-    return _focus(analyses[id_])
+                a = Analysis(x['record'], x['seat'], saved=x)
+                _keep(a)
+    return _focus(a)
 
 
 def _new(text, seat, remember=False):
-    for b in list(analyses.values()):       # 新的分析一开始就要全部 CPU
+    for b in _open_now():                   # 新的分析一开始就要全部 CPU
         b.pause()
     return Analysis(text, seat, remember=bool(remember) and text not in (_demo(), _demo('3p')))     # 示例不进牌谱记录
 
 
 def _focus(a):
     """后台要素表只给正在看的那份分析算，其余的暂停，回来看时接着算"""
-    for b in list(analyses.values()):
+    for b in _open_now():
         if b is not a:
             b.pause()
     a.resume()
@@ -53,9 +62,13 @@ def _focus(a):
 
 
 def _keep(a):
-    analyses[a.id] = a
-    while len(analyses) > KEEP:
-        analyses.pop(next(iter(analyses))).close()
+    evicted = []
+    with _shelf:
+        analyses[a.id] = a
+        while len(analyses) > KEEP:
+            evicted.append(analyses.pop(next(iter(analyses))))
+    for old in evicted:
+        old.close()
 
 
 def _add(a):
@@ -69,7 +82,7 @@ def _spare():
     """设置里没选、正在看的这份也不用的 AI，从内存里放掉（大的有一两 GB）。正在推理就算了，下次再说"""
     if service._lock.acquire(blocking=False):
         try:
-            models.trim([e for a in list(analyses.values()) for e in a.unload()])
+            models.trim([e for a in _open_now() for e in a.unload()])
         finally:
             service._lock.release()
 
@@ -77,7 +90,8 @@ def _spare():
 def _forget(ids):
     """从牌谱记录里删掉；还开着的那份一起关掉，免得它又存回去"""
     for i in ids:
-        a = analyses.pop(i, None)
+        with _shelf:
+            a = analyses.pop(i, None)
         if a:
             with a._saving:                  # 正在存的先存完，再一起删
                 a.remember = False
@@ -148,7 +162,7 @@ def _component(fn, *args):
     except ValueError:
         raise UserError(T('请求格式不对')) from None
     except RuntimeError as e:
-        raise UserError(str(e)) from None
+        raise UserError(i18n.why(e)) from None
 
 
 def _redo(id_, remember=False):
@@ -197,7 +211,7 @@ POST = [
     (r'/api/analyses', lambda q: _add(_new(_text(q), q.get('seat'), q.get('remember')))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
-    (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'), q.get('given') is not False)),
+    (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'), q.get('given') is not False, bool(q.get('noise_clear')))),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/retry', lambda q, i, r, e: _analysis(i).retry(int(r), int(e))),
     (r'/api/analyses/(\w+)/redo', lambda q, i: _redo(i, q.get('remember'))),
     (r'/api/jobs/(\w+)/cancel', lambda q, j: explain.job(j).cancel()),
@@ -228,7 +242,20 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         ok = {f'127.0.0.1:{port}', f'localhost:{port}'}
         origin = self.headers.get('Origin')
-        return self.headers.get('Host') in ok and (origin is None or urlsplit(origin).netloc in ok)
+        fetch_site = self.headers.get('Sec-Fetch-Site')
+        return (self.headers.get('Host') in ok
+                and (origin is None or urlsplit(origin).netloc in ok)
+                and (fetch_site is None or fetch_site in ('same-origin', 'none')))
+
+    def _content_length(self):
+        raw = self.headers.get('Content-Length')
+        if raw is None:
+            return 0
+        try:
+            n = int(raw)
+        except ValueError:
+            return None
+        return n if n >= 0 else None
 
     def _send(self, code, body, kind='application/json; charset=utf-8', extra=()):
         if not isinstance(body, bytes):
@@ -290,7 +317,9 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True                                   # 中途拒绝时剩下的内容不再读
         if not self._local() or self.headers.get_content_type() != 'application/octet-stream':
             return self._send(403, {'error': T('只允许从本机界面访问')})
-        n = int(self.headers.get('Content-Length') or 0)
+        n = self._content_length()
+        if n is None:
+            return self._send(400, {'error': T('请求格式不对')})
         name = parse_qs(urlsplit(self.path).query).get('name', [''])[0]
         if n > MAX_WEIGHTS:
             return self._send(413, {'error': T('文件太大，不像是权重。')})
@@ -305,7 +334,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local() or self.headers.get_content_type() != 'application/json':
             self.close_connection = True
             return self._send(403, {'error': T('只允许从本机界面访问')})
-        n = int(self.headers.get('Content-Length') or 0)
+        n = self._content_length()
+        if n is None:
+            self.close_connection = True
+            return self._send(400, {'error': T('请求格式不对')})
         if n > MAX_BODY:
             self.close_connection = True
             return self._send(413, {'error': T('文件太大，不像是一份牌谱。')})

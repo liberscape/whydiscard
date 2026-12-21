@@ -4,8 +4,15 @@ DT={'FloatStorage':np.float32,'HalfStorage':np.float16,'DoubleStorage':np.float6
 class Sto:
     def __init__(s,n):s.n=n
 def rebuild(st,off,size,stride,*a):
-    d=st;n=int(np.prod(size)) if size else 1
-    if not size:return d[off:off+1].reshape(())
+    d=st
+    if off<0 or len(size)!=len(stride) or any(x<0 for x in size):raise ValueError('权重张量参数无效')
+    if not size:
+        if off>=len(d):raise ValueError('权重张量越界')
+        return d[off:off+1].reshape(())
+    if 0 in size:return np.empty(size,dtype=d.dtype)
+    lo=off+sum((x-1)*s for x,s in zip(size,stride) if s<0)
+    hi=off+sum((x-1)*s for x,s in zip(size,stride) if s>0)
+    if lo<0 or hi>=len(d):raise ValueError('权重张量越界')
     return np.lib.stride_tricks.as_strided(d[off:],size,[x*d.itemsize for x in stride]).copy()
 def load(f):
     with zipfile.ZipFile(f) as z:return _load(z)          # 读完就关，免得占着文件、移动不了
@@ -20,5 +27,8 @@ def _load(z):
             if m=='torch.serialization' and n=='_get_layout':return lambda *a:a
             raise pickle.UnpicklingError(f'不在白名单: {m}.{n}')
         def persistent_load(s,p):
-            _,t,k,loc,n=p;return np.frombuffer(z.read(pre+'data/'+k),DT[t.n])[:n]
+            _,t,k,loc,n=p
+            arr=np.frombuffer(z.read(pre+'data/'+k),DT[t.n])
+            if n<0 or n>len(arr):raise ValueError('权重存储区长度越界')
+            return arr[:n]
     return U(z.open(root)).load()

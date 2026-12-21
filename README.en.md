@@ -115,7 +115,7 @@ flowchart TD
 4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over the combinations (its Shapley value).
 5. **Taking the riichi as given.** There is no push/fold question until someone declares riichi, so if a riichi is ranked together with scores and dora it almost always comes first, which tells you nothing. By default, the other factors are compared using only the combinations where the riichi is still there. They add up, together with "position with riichi", exactly to the total. What the total would be without the riichi is written below the chart. You can switch back to ranking everything together in the settings.
 6. **Checking whether danger is the reason.** The dangerous tile is made genbutsu against the riichi player and the position is computed again. A large change means the danger of that tile is the key point. A small one means it is something else. If no tile in the riichi player's discards can be swapped, this step is not possible and the app leaves the sentence out.
-7. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
+7. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". On positions that vary more, the limit rises to twice the variation; you can turn this off in the settings. Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
 
 The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand. Three-player games add your own kita and the riichi player's kita.
 
@@ -131,7 +131,6 @@ Experiments came before the app. The full results, including what failed, are in
 - Removing a riichi changed the AI's first choice in 43.4% of positions, while merely swapping suits changed it in 4.1%. The effect of the changes is far larger than the error (3000 positions with a riichi on the table).
 - Adding up single-factor results predicts whether the AI pushes or folds in combinations that were not computed separately, with 92.7% accuracy. Guessing from each factor's average gives 76% (2904 combinations).
 - Common rules of thumb often fail in a specific hand. Take "in third place from South 3 on, attack more". It is true on average, but in 284 hard spots it clearly favored attacking in only 38%, made no difference in 49% and favored defending in 13%.
-
 - Three-player games were tested separately, on 411 hard spots from Hakugin's self-play (no games between people). The same prediction was right 95.7% of the time, against 88.2% when guessing from averages (5369 combinations). The samples differ, so these figures cannot be compared directly with the four-player ones.
 
 **What does not:**
@@ -201,14 +200,15 @@ Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to
 
 ## Supported mahjong AIs
 
-Four-player games use Mortal 298k by default, and Hakugin is recommended for three-player games. Download other weights from their original pages, put them in the folder opened by "Open model folder" in the settings, and follow each licence:
+Four-player games use Mortal 298k by default, and Hakugin is recommended for three-player games. Download other weights from their original pages, put them in the folder opened by "Open model folder" in the settings, and follow each license:
 
-| AI | Download page | Licence |
+| AI | Download page | License |
 |---|---|---|
 | Mortal 298k | https://huggingface.co/VoidShine/mortal-298k | AGPL-3.0 |
 | Mortal v3 b40c192 | https://huggingface.co/hhim8826/mortal3-b40c192 | AGPL-3.0 |
 | Mortal S42 | https://huggingface.co/haor/Mortal-S42 | Apache-2.0 |
 | Mortal style (style fine-tunes) | https://huggingface.co/jjeyxb/mia-mortal-style | AGPL-3.0 |
+| Mortal 582500 | https://huggingface.co/Yuchen1457/mortal-582500 | AGPL-3.0 |
 | Miai (Miai Mahjong by nanomena, https://riichi.miai.moe/ ) | https://github.com/nanomena/mikiri/releases | Model: Miai Model License 1.0; Mikiri engine: MIT |
 | Janri v1 (GrandDuke1106) | https://github.com/GrandDuke1106/Janri/releases | MIT |
 | RiichiLM (Draft12138) | https://huggingface.co/Draft12138/RiichiLM-Base | Code: Apache-2.0; weights: CC-BY-NC-4.0 (non-commercial) |
@@ -216,12 +216,12 @@ Four-player games use Mortal 298k by default, and Hakugin is recommended for thr
 
 For three-player games:
 
-| AI | Download page | Licence |
+| AI | Download page | License |
 |---|---|---|
 | Hakugin (Nagarashima): download `hakugin-v8-boost1b-best.pth` | https://github.com/Nagarashima/sanma-mahjong-ai-hakugin/releases | Engine: AGPL-3.0-or-later (included with the app); weights: CC-BY-NC-SA-4.0 (non-commercial) |
 | Miai's three-player model, such as `riichi-3p-2612.safetensors` | https://github.com/nanomena/mikiri/releases | Same as Miai above |
 
-Most other Mortal weights (v1 to v4) are recognised too. Miai needs its Mikiri engine (win-x64.zip on Windows) next to the model. The four-player and three-player models are two separate files. Using several AIs at once is slower and uses more memory, and the app tells you roughly how much slower. Factor charts are computed in the background, so you can look at other things meanwhile.
+Most other Mortal weights (v1 to v4) are recognized too. Miai needs its Mikiri engine (win-x64.zip on Windows) next to the model. The four-player and three-player models are two separate files. Using several AIs at once is slower and uses more memory, and the app tells you roughly how much slower. Factor charts are computed in the background, so you can look at other things meanwhile.
 
 Some AIs need an extra runtime that the installer does not include. The app offers it the first time you pick such an AI, installs it with one click into your data folder without touching other programs, and lets you remove it at any time:
 - RiichiLM needs the PyTorch runtime: the CPU version is about a 0.2 GB download; with an NVIDIA GPU the GPU version is recommended (about 2 GB, 3–4 times faster).
@@ -273,8 +273,8 @@ Comments in the code are in Chinese.
 
 Most of this project's code, tests, documents, icon and translations were written by AI under human direction. Tests guard the core calculations: AI inference was compared with the official Mortal code on 2712 positions (largest difference 0.0000134) and Hakugin on 335 positions (0.0000023), and changing and restoring records was checked repeatedly on AI self-play games. This does not guarantee that there are no errors. If you find one, or if the English or Japanese reads wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
 
-## Licence
+## License
 
-This project is open source under AGPL-3.0-or-later (see [LICENSE](LICENSE)) and will always be free. Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The tile faces were drawn for this project; no Mahjong Soul artwork is used.
+This project is open source under AGPL-3.0-or-later (see [LICENSE](LICENSE)) and will always be free. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The tile faces were drawn for this project; no Mahjong Soul artwork is used.
 
 For post-game review only. It gives no advice during a game. This project is not affiliated with Mahjong Soul, Mortal or the authors of the other AIs.

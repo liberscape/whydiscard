@@ -39,7 +39,7 @@ def main():
     try:
         server = bind(args.port, use_window)
     except PermissionError:
-        tell(say('端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。', port=args.port), box=True)
+        tell(say('端口 {port} 被系统保留，或没有权限使用。请用 --port 换一个端口。', port=args.port or DEFAULT_PORT), box=True)
         raise SystemExit(1) from None
     except OSError:
         tell(say('端口 {port} 被占用。可能已经开着一个“为何切”；也可以用 --port 换一个端口。', port=args.port or DEFAULT_PORT), box=True)
@@ -89,10 +89,10 @@ def bind(asked, use_window):
     try:
         return wait_for_port(port) if use_window else make_server(port)
     except PermissionError:
-        if asked is not None and not use_window:
+        if asked is not None:
             raise
     except OSError:
-        if not use_window:
+        if asked is not None or not use_window:
             raise
     return make_server(0)
 

@@ -20,12 +20,16 @@ def home():
     return Path(os.environ.get('NAZEKIRU_HOME') or Path.home() / '.nazekiru')
 
 
+_writing = threading.Lock()
+
+
 def write(path, data):
-    """写完再换名，写到一半断电也不会弄坏原来的"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + '.tmp')
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    """写完再换名，写到一半断电也不会弄坏原来的。同一个文件可能有两处同时在存，临时文件同名，所以排队"""
+    with _writing:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + '.tmp')
+        tmp.write_bytes(data)
+        tmp.replace(path)
 
 
 def write_json(path, x):

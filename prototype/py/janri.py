@@ -78,6 +78,8 @@ class Janri:
             raise WeightError('目前只支持 Janri v1 的权重（这份是 {g}）', g=info['generation'] or '?')
         self.lib = _library(dll)
         self.ruleset = ruleset
+        self._lock = threading.RLock()
+        self._closed = False
         self.handle = self.lib.nj_load(os.path.abspath(path).encode('utf-8'))
         if not self.handle:
             raise WeightError('Janri 读不了这个模型：{e}', e=self._error())
@@ -87,20 +89,25 @@ class Janri:
         return e.decode('utf-8', 'replace') if e else '?'
 
     def close(self):
-        if self.handle:
-            self.lib.nj_free(self.handle)
-            self.handle = None
+        with self._lock:
+            self._closed = True
+            if self.handle:
+                self.lib.nj_free(self.handle)
+                self.handle = None
 
     def _eval(self, games):
         """games：[{seat, events, points}]。返回每个 game 的 (len(points), 46)"""
         req = json.dumps({'ruleset': self.ruleset, 'games': games}).encode('utf-8')
-        out = self.lib.nj_eval(self.handle, req)
-        if not out:
-            raise EngineError('Janri 读不了这段牌谱：{e}', e=self._error())
-        try:
-            rows = json.loads(ctypes.string_at(out).decode('utf-8'))['rows']
-        finally:
-            self.lib.nj_free_string(out)
+        with self._lock:
+            if not self.handle:
+                raise EngineError('Janri 模型已关闭')
+            out = self.lib.nj_eval(self.handle, req)
+            if not out:
+                raise EngineError('Janri 读不了这段牌谱：{e}', e=self._error())
+            try:
+                rows = json.loads(ctypes.string_at(out).decode('utf-8'))['rows']
+            finally:
+                self.lib.nj_free_string(out)
         # 和 Mortal、Miai 一样：不能做的动作是 -inf；整行 nan 表示 Janri 认为这一刻轮不到你选
         return [np.array([[-np.inf if v is None else v for v in r] if r is not None else [np.nan] * 46 for r in g], dtype=float).reshape(-1, 46)
                 for g in rows]

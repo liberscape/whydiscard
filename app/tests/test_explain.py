@@ -400,6 +400,100 @@ class 结论检查(unittest.TestCase):
         self.assertEqual(v('符合', '符合'), ['支持', '部分支持'])
         self.assertEqual(check.clear_names(self.facts), ['对面立直', '上家立直'])
 
+    def test_后半句否定不绕过弱要素_别名数值和字牌也能拦(self):
+        self.assertTrue(check.check_text('因为你的点数落后，所以没有防守的余地。', self.facts, 'zh'))
+        self.assertTrue(check.check_text('Because of your score, you should not fold.', self.facts, 'en'))
+        self.assertTrue(check.check_text('点数（-5.57）影响很大。', self.facts, 'zh'))             # 别名张冠李戴
+        self.assertTrue(check.check_text('可以考虑打红中。', self.facts, 'zh'))                    # 编造字牌
+        self.assertTrue(check.check_text('You should discard Green dragon.', self.facts, 'en'))
+        self.assertEqual(check.check_text('因为点数落后就该打 7万，这一点影响不明显。', self.facts, 'zh'), [])
+        # 三麻：拔北宝牌不误伤弱要素“手里的宝牌”
+        sanma_facts = {
+            **self.facts,
+            '要素表': {'局面本身': 0.5, '合计': 3.2, '各项': [
+                {'要素': '自己拔的北', '影响': 2.8, '是否明显': True, '只去掉它后的合计': 0.4},
+                {'要素': '手里的宝牌', '影响': 0.1, '是否明显': False, '只去掉它后的合计': 3.1},
+            ]},
+        }
+        self.assertEqual(check.check_text('拔北带来的宝牌是主要原因。', sanma_facts, 'zh'), [])
+        self.assertEqual(check.check_text('北抜きドラが主な理由なので攻めます。', sanma_facts, 'ja'), [])
+        # 解析选项词和方向容错
+        self.assertEqual(prompts.word('中（0.5到2）'), '中')
+        self.assertEqual(explain._side_in('A (slightly unclear)'), 'A')
+        self.assertEqual(explain._side_in('A or B (unclear)'), '不明显')
+
+    def test_说得对的句子不误拦(self):
+        """误拦一句，LLM 就要白白重写一次。这些句子里没有“中”“发”这些牌，也没有张冠李戴"""
+        facts = {
+            '局面': {'局': '东2局'}, '手牌': ['3万', '5索'], '选择': ['打 3万', '打 5索'],
+            '要素表': {'局面本身': 1.2, '合计': 2.0, '各项': [
+                {'要素': '点数状况', '影响': 0.9, '是否明显': True, '只去掉它后的合计': 1.1},
+                {'要素': '手里的宝牌', '影响': 0.2, '是否明显': False, '只去掉它后的合计': 1.8},
+            ]},
+            '检验结果': [{'改动': '开局点数改成 40000 / 20000 / 20000 / 20000', '改动前合计': 2.0, '改动后合计': 0.85, '变化': -1.15, '是否明显': True}],
+        }
+        fine = {
+            'zh': ['其中对面立直的影响最大。', '对手立直后，切中张比切幺九牌危险。', '留中间的牌更容易连上。', 'AI 选中了 3万。', '这一手中牌的价值不高。', '改了点数之后变成 0.85。',
+                   '你觉得点数落后就该进攻。', '你说关键是宝牌，但它没有明显影响。', '你认为宝牌是原因，但数据不支持。'],
+            'en': ['You keep the green light to attack.', 'Drop the north player from consideration.', 'It keeps the red five.', 'Changing the scores moves it to 0.85.',
+                   'You named the dora as the key, but it had no clear effect.'],
+            'ja': ['切る中で一番安全なのは 3萬です。', '手の中を切り替える必要はありません。', '途中を切り上げる。', '点数を変えると 0.85 になります。', 'ドラが理由だと考えたようですが、影響ははっきりしません。'],
+        }
+        for lang, lines in fine.items():
+            for x in lines:
+                self.assertEqual(check.check_text(x, facts, lang), [], x)
+        wrong = {'zh': ['应该先切中，再看。', '拆掉白对子。', '打 北 更安全。', '宝牌的影响是 +0.90。'], 'en': ['Cut East first.', 'Keep the red dragon.', 'The dora effect is +0.90.'],
+                 'ja': ['中を切るべきです。', '北切りが安全です。', 'ドラの影響は +0.90 です。']}
+        for lang, lines in wrong.items():
+            for x in lines:
+                self.assertTrue(check.check_text(x, facts, lang), x)
+        self.assertEqual(check.check_text('留中没有问题。', facts, 'zh', '为什么不留中呢'), [])      # 玩家自己提过的牌可以复述
+
+    def test_服务商不吐字时也能马上停(self):
+        """连着但一直不来下一个字：点停止要立刻放开，连接也要真的断掉（Windows 上只 shutdown 或 close 都断不了）"""
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        with socket.create_server(('127.0.0.1', 0)) as srv:
+            def serve():
+                c, _ = srv.accept()
+                with c:
+                    c.recv(65536)
+                    c.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {"choices":[{"delta":{"content":"x"}}]}\n\n')
+                    hold.wait(20)
+            threading.Thread(target=serve, daemon=True).start()
+            stop, got, resp, end = threading.Event(), threading.Event(), [], []
+
+            def ask():
+                try:
+                    llm.chat({'base_url': f'http://127.0.0.1:{srv.getsockname()[1]}', 'key': '', 'model': 'm', 'extra': {}}, [{'role': 'user', 'content': 'hi'}], 4000,
+                             lambda *a: got.set(), stop.is_set, lambda r: resp.append(r))
+                except llm.Cancelled:
+                    end.append('停了')
+            t = threading.Thread(target=ask, daemon=True)
+            t.start()
+            self.assertTrue(got.wait(10))
+            time.sleep(.2)                                 # 等它进入下一次读取
+            stop.set()
+            at = time.perf_counter()
+            llm.abort_response(resp[0])
+            self.assertLess(time.perf_counter() - at, 1)
+            t.join(3)
+            self.assertEqual(end, ['停了'])
+
+    def test_空SSE心跳不中断(self):
+        class _FakeResp:
+            headers = type('H', (), {'get_content_type': lambda s: 'text/event-stream'})()
+            def __iter__(self):
+                yield b'data:\n'
+                yield b'\n'
+                yield b'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n'
+                yield b'data: [DONE]\n'
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        with mock.patch.object(llm, '_open', return_value=_FakeResp()):
+            r = llm.chat({'base_url': 'http://127.0.0.1/v1', 'model': 'm', 'key': '', 'extra': {}}, [{'role': 'user', 'content': 'hi'}], 4000)
+        self.assertEqual(r['text'], 'OK')
+
 
 if __name__ == '__main__':
     unittest.main()

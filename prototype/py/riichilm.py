@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+from collections import deque
 
 import numpy as np
 
@@ -88,39 +89,53 @@ class RiichiLM:
         self.path, self.python, self.src, self.device = path, python, src, device
         self.precision = None     # 'bf16-mixed' 在显卡上快约 3 倍，但 Windows（SDPA）上实测结果不对（首选只有 9% 和 FP32 相同），所以不用
         self.p = None
+        self._said = deque(maxlen=20)   # 工作进程最近打印的几行，出错时用来说明原因
         self.info = {}
         self._lock = threading.Lock()
+        self._closed = False
 
     def _start(self):
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-        cmd = [self.python, '-I', WORKER, '--src', self.src, '--weights', self.path, '--device', self.device]
+        cmd = [self.python, '-I', '-X', 'utf8', WORKER, '--src', self.src, '--weights', self.path, '--device', self.device]
         if self.precision:
             cmd += ['--precision', self.precision]
-        self.p = subprocess.Popen(cmd,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  encoding='utf-8', env=env, creationflags=flags)
+        try:
+            self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                      encoding='utf-8', errors='replace', creationflags=flags)
+        except OSError as e:
+            raise EngineError('RiichiLM 启动失败：{e}', e=str(e)) from None
+        self._said.clear()
+        # 要一直读着：没人读的话，警告多到塞满管道时两边会互相等下去
+        self._reader = threading.Thread(target=self._said.extend, args=(self.p.stderr,), daemon=True)
+        self._reader.start()
         line = self.p.stdout.readline()
         if not line:
-            err = self.p.stderr.read()[-600:]
-            self.p = None
-            raise EngineError('RiichiLM 启动失败：{e}', e=err.strip().splitlines()[-1] if err.strip() else '?')
+            raise EngineError('RiichiLM 启动失败：{e}', e=self._last_words())
         self.info = json.loads(line)
+
+    def _last_words(self):
+        """工作进程没了：它最后说的一行"""
+        self._reader.join(5)
+        self.p = None
+        return next((x.strip() for x in reversed(self._said) if x.strip()), '?')
 
     def _ask(self, items):
         with self._lock:
             if self.p is None or self.p.poll() is not None:
                 self._start()
-            self.p.stdin.write(json.dumps({'items': items}) + '\n')
-            self.p.stdin.flush()
-            line = self.p.stdout.readline()
+            try:
+                self.p.stdin.write(json.dumps({'items': items}) + '\n')
+                self.p.stdin.flush()
+                line = self.p.stdout.readline()
+            except OSError:                       # 已经退出，写不进去
+                line = ''
             if not line:
-                err = self.p.stderr.read()[-600:]
-                self.p = None
-                raise EngineError('RiichiLM 中途退出：{e}', e=err.strip().splitlines()[-1] if err.strip() else '?')
+                raise EngineError('RiichiLM 中途退出：{e}', e=self._last_words())
         out = json.loads(line)
         if 'error' in out:
             raise EngineError('RiichiLM 出错：{e}', e=out['error'])
+        if out.get('errors'):
+            raise EngineError('RiichiLM 出错：{e}', e='; '.join(map(str, out['errors'])))
         return out['rows']
 
     def _run(self, jobs):
@@ -162,10 +177,15 @@ class RiichiLM:
         return np.where(np.isnan(q), -np.inf, q)
 
     def close(self):
-        if self.p and self.p.poll() is None:
-            self.p.stdin.close()
-            try:
-                self.p.wait(10)
-            except subprocess.TimeoutExpired:
-                self.p.kill()
-        self.p = None
+        with self._lock:
+            self._closed = True
+            if self.p and self.p.poll() is None:
+                try:
+                    self.p.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.p.wait(10)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()
+            self.p = None

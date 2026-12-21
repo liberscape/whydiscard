@@ -32,7 +32,12 @@ function table(view, l) {
     indicators: m.shan.baopai.map(T), dora: m.shan.baopai.map(b => T(M.Shan.zhenbaopai(b))),
     strippable: factors(view, l).F,                                 // 这一手能剥离的标准要素
     hand, drawn: zimo ? T(zimo) : null, seats, startScores: REL.map((_, r) => q.defen[(l + r) % 4]),
-    asked: last.dapai && last.dapai.l != l ? { who: REL[(last.dapai.l - l + 4) % 4], t: T(last.dapai.p) } : null,
+    asked:
+      last.dapai && last.dapai.l != l
+        ? { who: REL[(last.dapai.l - l + 4) % 4], t: T(last.dapai.p) }
+        : last.gang && last.gang.l != l
+          ? { who: REL[(last.gang.l - l + 4) % 4], t: T(last.gang.m[0] + last.gang.m.slice(-1)), by: /[\+\=\-]/.test(last.gang.m) ? 'kakan' : 'ankan' }
+          : null,
   };
 }
 module.exports = { table, meld };

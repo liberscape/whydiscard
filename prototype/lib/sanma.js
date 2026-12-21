@@ -4,8 +4,8 @@
 // 规则：没有 2～8 万，没有吃，35000 点起，东南各 3 局，拔北算宝牌并补一张牌，指示牌 1万→9万→1万，自摸时少收一家（自摸损）。
 // 座位 0 是东 1 局的亲家。拔北的事件是 kita，紧接着是同一家补牌的 tsumo。
 const fs = require('fs'),
-  { rng } = require('./edits'), // 也会换上等价但更快的向听计算
-  { Util, Shoupai, rule } = require('@kobalab/majiang-core'),
+  { rng, newest, pickDealerShift } = require('./common'),
+  { Util, Shoupai, rule } = (require('./edits'), require('@kobalab/majiang-core')), // 加载 edits 以启用更快的向听计算
   { named, basic, up, LIMIT } = require('./score');
 const FORMAT = 'majsoul-compact-3p-1',
   RULE = rule(),
@@ -94,8 +94,11 @@ function parseRound(line) {
         fin: fin.split(',').map(Number),
         win: w.split('&').map(q => ({ seat: +q[1], tsumo: q[2] == 'z', pai: q.slice(3) })),
       };
-    } else if (o == 'L') res = { type: '途中流局' };
-    else if (o == 'W') res = { type: '荒牌流局', delta: (k.slice(1).split('&')[0] || '').split(',').filter(Boolean).map(Number) };
+    } else if (o == 'L') {
+      const [why, seat] = k.slice(1).split('@').map(Number);
+      res = { type: '途中流局', ...(why ? { why } : {}), ...(Number.isInteger(seat) ? { seat } : {}) };
+    } else if (o == 'W') res = { type: '荒牌流局', delta: (k.slice(1).split('&')[0] || '').split(',').filter(Boolean).map(Number) };
+    else if (o == '?') throw Error(`牌谱里有不认识的事件 ${raw.slice(1)}，多半是特殊规则的对局，暂不支持`); // 换牌、暗牌、血战……跳过它会分析出错的牌局
     else throw Error('不认识的记号 ' + raw);
   });
   return { ev, res, J, name: WIND[ch] + (J + 1) + '局' + (+ben ? ben + '本场' : '') };
@@ -350,7 +353,10 @@ function table(ev, me) {
       return { rel, wind: WIND[(s - k.oya + 3) % 3], dealer: s == k.oya, ...seat(T, s) };
     }),
     startScores: REL.map((_, r) => k.scores[(me + r) % 3]),
-    asked: ['dahai', 'kita', 'kakan'].includes(last.type) && last.actor != me ? { who: REL[(last.actor - me + 3) % 3], t: last.pai, ...(last.type == 'dahai' ? {} : { by: last.type }) } : null,
+    asked:
+      ['dahai', 'kita', 'kakan', 'ankan'].includes(last.type) && last.actor != me
+        ? { who: REL[(last.actor - me + 3) % 3], t: last.type == 'ankan' ? last.consumed[0] : last.pai, ...(last.type == 'dahai' ? {} : { by: last.type }) }
+        : null,
   };
 }
 function what(es, rel, extra) {
@@ -518,15 +524,23 @@ function fewerKita(ev, who, me, keep = 0) {
       j = ev.findIndex((e, x) => x > i && e.type == 'tsumo'),
       y = ev[j].pai;
     if (who == me) {
-      const before = f => ev.findLastIndex((e, x) => x < i && e.type == 'tsumo' && e.actor == me && f(e)),
-        src = before(e => e.pai == 'N');
+      const h = ev[0].tehais[me],
+        sameN = ts => ts.filter(t => t == 'N').length;
+      const src = newest([
+        ...Array(sameN(h)).fill({ at: 0 }),
+        ...ev.slice(0, i).flatMap((x, n) => {
+          if (x.actor != me) return [];
+          if (x.type == 'tsumo') return x.pai == 'N' ? [{ at: n }] : [];
+          if (x.type == 'dahai') return x.pai == 'N' ? [{ n: 1, drawn: x.tsumogiri }] : [];
+          return [{ n: sameN(['pon', 'daiminkan', 'ankan'].includes(x.type) ? x.consumed : [x.pai]) }];
+        }),
+      ]);
+      if (src == null) return null;
       if (src > 0) ev[src].pai = y;
-      else {
-        const h = ev[0].tehais[me];
-        h[h.indexOf('N')] = y;
-      }
+      else h[h.indexOf('N')] = y;
+      const lastDraw = ev.findLastIndex((e, x) => x < i && e.type == 'tsumo' && e.actor == me);
       const d = ev.find((e, x) => x > j && e.actor == me && ['dahai', 'kita', 'ankan', 'kakan'].includes(e.type));
-      if (d && d.type == 'dahai') d.tsumogiri = d.pai == ev[before(() => true)].pai;
+      if (d && d.type == 'dahai' && lastDraw > 0) d.tsumogiri = d.pai == ev[lastDraw].pai;
     }
     ev = ev.filter((_, x) => x != i && x != j);
   }
@@ -566,6 +580,7 @@ function noDora(ev, me, rnd) {
   if (!(ev[0].dora_marker = pick())) return null;
   ev[0].tehais[me] = ev[0].tehais[me].map(de);
   let last = null;
+  const pon = {}; // 碰之后又加杠的，加杠里写的碰也要一致
   for (const e of ev.slice(1)) {
     if (e.type == 'dora' && !(e.dora_marker = pick())) return null;
     if (e.actor == me || e.target == me) {
@@ -573,6 +588,8 @@ function noDora(ev, me, rnd) {
       if (e.pai) e.pai = de(e.pai);
       if (e.actor == me && e.consumed) e.consumed = e.consumed.map(de);
     }
+    if (e.type == 'pon') pon[e.actor + de(e.pai)] = [...e.consumed, e.pai];
+    if (e.type == 'kakan') e.consumed = pon[e.actor + de(e.pai)] || e.consumed;
     if (e.type == 'dahai') last = e;
   }
   return ev;
@@ -587,15 +604,13 @@ function factors(ev, me) {
   const F = rs.map(s => rel(s) + '立直');
   if (k.scores.some(x => Math.abs(x - START) >= 3000)) F.push('点数状况');
   if (k.bakaze != 'E' && k.kyoku > 1) F.push('接近终局');
-  // 换亲家时，新亲家不能是自己，最好也不是立直家；自己的新旧自风都不能是手里的对子
-  const pair = n => count(T.hand[me], 'ESW'[n % 3]) >= 2,
-    ks = [1, 2].filter(d => 3 - d != l && !pair(l + d) && !pair(l)),
-    k1 = ks.find(d => !rs.includes((k.oya + 3 - d) % 3)) ?? ks[0];
+  // 换亲家时，新亲家不能是自己或立直家；自己的新旧自风都不能是手牌或副露里的对子/刻子/杠
+  const own = [...T.hand[me], ...T.melds[me].flatMap(m => m.tiles)];
+  const k1 = pickDealerShift(3, l, rs, k.oya, w => count(own, 'ESW'[w % 3]) >= 2);
   if (k1) {
     if (l == 0) F.push('自己是亲家');
     else if (rs.includes(k.oya)) F.push('立直家是亲家');
   }
-  const own = [...T.hand[me], ...T.melds[me].flatMap(m => m.tiles)];
   if (T.dora.some(t => own.some(x => de(x) == next(de(t)))) || own.some(t => t != de(t))) F.push('手里的宝牌');
   if (pulled(ev, me).length) F.push('自己拔的北');
   if (rs.some(s => pulled(ev, s).length)) F.push('立直家拔的北');
@@ -604,8 +619,9 @@ function factors(ev, me) {
       id = me;
     if (S.includes('手里的宝牌') && !(m = noDora(m, me, rng(5)))) return null;
     for (const s of rs) if (S.includes(rel(s) + '立直')) m = unriichi(m, s);
-    if (S.includes('自己拔的北')) m = fewerKita(m, me, me);
-    if (S.includes('立直家拔的北')) for (const s of rs) m = fewerKita(m, s, me);
+    if (S.includes('自己拔的北') && !(m = fewerKita(m, me, me))) return null;
+    if (S.includes('立直家拔的北'))
+      for (const s of rs) if (!(m = fewerKita(m, s, me))) return null;
     if (S.includes('点数状况')) m = flat(m);
     if (S.includes('自己是亲家') || S.includes('立直家是亲家')) [m, id] = [shift(m, k1), (id + k1) % 3];
     if (S.includes('接近终局')) [m, id] = firstRound(m, id);
@@ -635,6 +651,20 @@ function safer(ev, me, tile, keep, most = 3) {
       for (const i of at) m[i].pai = t;
       if (!problem(m, me)) all.push(wrap(m, me));
     }
+  // 两家立直且各换一张撞到 4 张上限（或某家没有可换牌）时：退而在两家都立直后的任意别家打牌里只换 1 张（立直后共同现物）
+  if (who.length > 1 && !all.length) {
+    const after = Math.max(...who.map(s => ev.findIndex((e, i) => e.type == 'dahai' && e.actor == s && ev[i - 1].type == 'reach')));
+    const shared = ev.flatMap((e, i) => (i > after && e.type == 'dahai' && e.actor != me && ev[i - 1].type != 'reach' && !called(ev, i) && !near(de(e.pai)) ? [i] : []));
+    const seen1 = new Set();
+    for (let n = 0; n < most && shared.length; n++) {
+      const i = shared[Math.floor((n * shared.length) / most)];
+      if (seen1.has(i)) continue;
+      seen1.add(i);
+      const m = clone(ev);
+      m[i].pai = t;
+      if (!problem(m, me)) all.push(wrap(m, me));
+    }
+  }
   return { who: who.map(s => REL[(s - me + 3) % 3]), all };
 }
 // 自由改动，写法同 edits.js 里的说明；座位只有自家、下家、上家，scores 是三个数，合计须为 105000−供托。另有一种：
@@ -657,7 +687,7 @@ function check(e, T) {
     if (!(Array.isArray(e.values) && e.values.length == 3 && e.values.every(Number.isInteger))) throw Error('values 要有自家、下家、上家三个整数');
     if (e.values.some(x => x < 0 || x % 100)) throw Error('点数不能是负数，并且要是 100 的倍数');
     REL.forEach((r, i) => {
-      if (i && T.lz[(T.me + i) % 3] && e.values[i] < 1000) throw Error(r + '已经立直，开局点数不能少于 1000');
+      if (T.lz[(T.me + i) % 3] && e.values[i] < 1000) throw Error(r + '已经立直，开局点数不能少于 1000');
     });
     const want = START * 3 - 1000 * T.start.kyotaku;
     if (e.values.reduce((a, b) => a + b) != want) throw Error('三家点数合计应为 ' + want);
@@ -689,17 +719,27 @@ function apply(ev, me, edits) {
       if (called(m, i)) throw Error('这张牌被鸣走了，不能换');
       m[i].pai = e.to;
     } else if (e.op == 'hand') {
-      const z = m.findLast(x => x.type == 'tsumo' && x.actor == me && x.pai == e.from),
-        h = m[0].tehais[me],
-        i = h.indexOf(e.from);
-      if (z) z.pai = e.to;
-      else if (i >= 0) h[i] = e.to;
-      else throw Error('手里没有 ' + nm(e.from));
+      const h = m[0].tehais[me],
+        same = ts => ts.filter(t => t == e.from).length;
+      // 0 是配牌，其余是第几个事件摸到的
+      const at = newest([
+        ...Array(same(h)).fill({ at: 0 }),
+        ...m.flatMap((x, n) => {
+          if (x.actor != me) return [];
+          if (x.type == 'tsumo') return x.pai == e.from ? [{ at: n }] : [];
+          if (x.type == 'dahai') return x.pai == e.from ? [{ n: 1, drawn: x.tsumogiri }] : [];
+          return [{ n: same(['pon', 'daiminkan', 'ankan'].includes(x.type) ? x.consumed : [x.pai]) }]; // 加杠、拔北只从手里拿一张
+        }),
+      ]);
+      if (at == null) throw Error('手里没有 ' + nm(e.from));
+      if (at) m[at].pai = e.to;
+      else h[h.indexOf(e.from)] = e.to;
     } else if (e.op == 'dora') m[0].dora_marker = e.indicator;
     else if (e.op == 'unriichi') m = unriichi(m, who);
     else if (e.op == 'kita') {
       const n = pulled(m, who).length;
       m = e.count < n ? fewerKita(m, who, me, e.count) : moreKita(m, who, e.count - n);
+      if (!m) throw Error('拔北的北风找不到来源，没法减少');
     } else if (['scores', 'flat_scores', 'round_start'].includes(e.op)) late.push(e);
     else throw Error('不认识的改动 ' + e.op);
   }

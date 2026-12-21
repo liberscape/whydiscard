@@ -27,4 +27,14 @@ async function go(lines,label,viaUrl,mode,status=200){const three=lines[0].split
 (async()=>{const own=__dirname+'/../private/sample/sample1.json',has=fs.existsSync(own);    // 真实牌谱不公开，没有时用示例牌谱
  const real=JSON.parse(fs.readFileSync(has?own:__dirname+'/../app/demo/demo.json','utf8')).rounds;await go(real,has?'真实牌局':'示例牌局');await go(real,'走网址下载',true,2);await go(real,'下载被拒绝',true,2,403);
 await go(['N0|0|0|0|25000,25000,25000,25000|1z|1m1m1m2m3m4p5p6p7s8s9s2z2z1m|5z5z6m7m8m1p2p3p4s5s6s9p9p|2m3m4m5m6m7p8p9p1s2s3s3z3z|4m5m6m7m8m1p2p3p4s5s6s4z4z G0:3:1m T07zd1z3p D07z_ T15m D15z C2:2:5z5z5z5z:2221 T29sd1z3p D29s_d1z3p9s'],'合成杠局');
- await go(JSON.parse(fs.readFileSync(__dirname+'/../app/demo/sanma.json','utf8')).rounds,'三人牌局',false,12)})();
+ await go(JSON.parse(fs.readFileSync(__dirname+'/../app/demo/sanma.json','utf8')).rounds,'三人牌局',false,12);
+ // 截断的 packed varint 不能死循环卡死页面，必须报错并显示红色提示
+ {const badDetail=[...F(1,'.lq.GameDetailRecords'),...F(2,[...F(2,210715),...F(3,[...F(1,1),...F(2,1),...F(3,[...F(1,'.lq.RecordNewRound'),...F(2,[...F(1,0),...F(5,[0x80])])])])])];
+  const res=[...F(3,[...F(1,'trunc')]),...F(4,badDetail)],msg=new Uint8Array([3,9,0,...F(1,''),...F(2,res)]);
+  const tips=[];class WS{constructor(){this.h=[]}addEventListener(_,f){this.h.push(f)}send(){}emit(d){this.h.forEach(f=>f({data:d}))}}
+  const el=()=>({style:{},click(){},remove(){},set textContent(t){this.t=t},get textContent(){return this.t}});
+  new Function('WebSocket','document','URL','Blob','fetch','setTimeout',fs.readFileSync(__dirname+'/majsoul_record_saver.user.js','utf8'))(WS,{createElement:el,body:{appendChild(d){if(d.t)tips.push(d.t)}},documentElement:{}},{createObjectURL:()=>'x',revokeObjectURL(){}},class{},async()=>({ok:false,status:500}),()=>{});
+  const ws=new WS();ws.send(new Uint8Array([2,9,0,...F(1,'.lq.Lobby.fetchGameRecord'),...F(2,[1,2])]).buffer);ws.emit(msg.buffer);
+  for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));
+  const ok=tips.some(t=>t.includes('截断')||t.includes('truncated')||t.includes('途切れ'));if(!ok)process.exitCode=1;console.log('截断 packed varint 报错不死循环:',ok)}
+})();

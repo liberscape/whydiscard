@@ -13,6 +13,7 @@ Mikiri 引擎是 MIT 许可；Miai 的权重是 Miai Model License 1.0（不随�
 网络按 Mikiri 的公开规范用 PyTorch 在显卡上算（和原生结果的对照见 tests/miai_gpu_check.py）。显卡那边出错就退回原生 CPU。
 """
 import ctypes, json, os, subprocess, sys, threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
@@ -83,24 +84,29 @@ class Library:
         return out
 
 
-def find_library(folder):
+def find_library(folder, _extracted=False):
     """在文件夹里找 Mikiri 共享库；只有压缩包时先解压到同一处"""
     import zipfile
     hits = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs if f in DLL_NAMES]
     if hits:
         return sorted(hits)[-1]
+    if _extracted:
+        return None
     for d, _, fs in os.walk(folder):
         for f in fs:
             if f.lower().startswith('mikiri-') and f.lower().endswith('.zip'):
                 z = os.path.join(d, f)
-                with zipfile.ZipFile(z) as zf:
-                    names = zf.namelist()
-                    if any(n.startswith(('/', '\\')) or '..' in n.replace('\\', '/').split('/') or ':' in n for n in names):
-                        continue                                  # 不解压路径可疑的包
-                    if not any(n.endswith(DLL_NAMES) for n in names):
-                        continue
-                    zf.extractall(d)
-                return find_library(folder)
+                try:
+                    with zipfile.ZipFile(z) as zf:
+                        names = zf.namelist()
+                        if any(n.startswith(('/', '\\')) or '..' in n.replace('\\', '/').split('/') or ':' in n for n in names):
+                            continue                                  # 不解压路径可疑的包
+                        if not any(os.path.basename(n.replace('\\', '/')) in DLL_NAMES for n in names):
+                            continue
+                        zf.extractall(d)
+                except (zipfile.BadZipFile, OSError):
+                    continue
+                return find_library(folder, _extracted=True)
     return None
 
 
@@ -153,6 +159,8 @@ class Miai:
         if bot not in self.lib.bots(self.players):
             raise WeightError('Mikiri 没有名为 {bot} 的顺位设定', bot=bot)
         self.bot, self.east = bot, bool(east)
+        self._lock = threading.RLock()
+        self._closed = False
         self.model = self.lib.lib.mikiri_model_load_file(os.path.abspath(path).encode('utf-8'))
         if not self.model:
             raise WeightError('Mikiri 读不了这个模型：{e}', e=self.lib.error())
@@ -160,14 +168,19 @@ class Miai:
         self.fallback = None                     # 显卡那边出错退回 CPU 时的原因（给过程记录看）
 
     def close(self):
-        if self.gpu:
-            self.gpu.close()
-        if self.model:
-            self.lib.lib.mikiri_model_destroy(self.model)
-            self.model = None
+        with self._lock:
+            self._closed = True
+            if self.gpu:
+                self.gpu.close()
+                self.gpu = None
+            if self.model:
+                self.lib.lib.mikiri_model_destroy(self.model)
+                self.model = None
 
     # ---------- 一局 ----------
     def _session(self, seat):
+        if not self.model:
+            raise EngineError('Mikiri 模型已关闭')
         s = self.lib.lib.mikiri_session_create_v2(self.model, seat, int(self.east), self.bot.encode(), TOP_K)
         if not s:
             raise EngineError('Mikiri 开不了会话：{e}', e=self.lib.error())
@@ -232,47 +245,49 @@ class Miai:
 
     def logits_at(self, P, points):
         """P：prep 的结果；points：[(局, 事件号)]。返回 (n, 动作数)；Miai 在某处没有给出选择时那一行是 nan"""
-        want = {}
-        for k, (r, i) in enumerate(points):
-            want.setdefault(r, []).append((i, k))
-        res = np.full((len(points), self.n), np.nan)
-        rounds = list(want)
-        fast = self._gpu_walk([(P['rounds'][r]['id'], P['rounds'][r]['ev'], [i for i, _ in sorted(want[r])]) for r in rounds])
-        if fast is not None:
-            for r, rows in zip(rounds, fast):
-                for (_, k), row in zip(sorted(want[r]), rows):
-                    res[k] = row
-            return res
+        with self._lock:
+            want = {}
+            for k, (r, i) in enumerate(points):
+                want.setdefault(r, []).append((i, k))
+            res = np.full((len(points), self.n), np.nan)
+            rounds = list(want)
+            fast = self._gpu_walk([(P['rounds'][r]['id'], P['rounds'][r]['ev'], [i for i, _ in sorted(want[r])]) for r in rounds])
+            if fast is not None:
+                for r, rows in zip(rounds, fast):
+                    for (_, k), row in zip(sorted(want[r]), rows):
+                        res[k] = row
+                return res
 
-        def one(r):
-            rd = P['rounds'][r]
-            ks = sorted(want[r])
-            rows = self._walk(rd['id'], rd['ev'], [i for i, _ in ks])
-            for (_, k), row in zip(ks, rows):
-                res[k] = row
-        with ThreadPoolExecutor(workers()) as ex:
-            list(ex.map(one, want))
-        return res
+            def one(r):
+                rd = P['rounds'][r]
+                ks = sorted(want[r])
+                rows = self._walk(rd['id'], rd['ev'], [i for i, _ in ks])
+                for (_, k), row in zip(ks, rows):
+                    res[k] = row
+            with ThreadPoolExecutor(workers()) as ex:
+                list(ex.map(one, want))
+            return res
 
     def logits_final(self, js):
         """每个局面（一局牌谱到某一刻为止）最后那一刻的 logits"""
-        def stops(j):
-            last = j['ev'][-1]
-            n = len(j['ev'])
-            return [n - 2, n - 1] if last.get('type') == 'reach' and last.get('actor') == j['id'] else [n - 1]
-        fast = self._gpu_walk([(j['id'], j['ev'], stops(j)) for j in js]) if js else None
-        if fast is not None:
-            return np.array([np.where(np.isnan(r[-1]), -np.inf, r[-1]) for r in fast])
+        with self._lock:
+            def stops(j):
+                last = j['ev'][-1]
+                n = len(j['ev'])
+                return [n - 2, n - 1] if last.get('type') == 'reach' and last.get('actor') == j['id'] else [n - 1]
+            fast = self._gpu_walk([(j['id'], j['ev'], stops(j)) for j in js]) if js else None
+            if fast is not None:
+                return np.array([np.where(np.isnan(r[-1]), -np.inf, r[-1]) for r in fast])
 
-        def one(j):
-            ev = j['ev']
-            last = ev[-1]
-            if last.get('type') == 'reach' and last.get('actor') == j['id']:
-                return self._walk(j['id'], ev, [len(ev) - 2, len(ev) - 1])[1]
-            return self._walk(j['id'], ev, [len(ev) - 1])[0]
-        with ThreadPoolExecutor(workers()) as ex:
-            rows = list(ex.map(one, js))
-        return np.array([np.where(np.isnan(r), -np.inf, r) for r in rows]) if rows else np.zeros((0, self.n))
+            def one(j):
+                ev = j['ev']
+                last = ev[-1]
+                if last.get('type') == 'reach' and last.get('actor') == j['id']:
+                    return self._walk(j['id'], ev, [len(ev) - 2, len(ev) - 1])[1]
+                return self._walk(j['id'], ev, [len(ev) - 1])[0]
+            with ThreadPoolExecutor(workers()) as ex:
+                rows = list(ex.map(one, js))
+            return np.array([np.where(np.isnan(r), -np.inf, r) for r in rows]) if rows else np.zeros((0, self.n))
 
 
 class _Gpu:
@@ -280,34 +295,51 @@ class _Gpu:
     WORKER = os.path.join(os.path.dirname(HERE), 'miai_gpu', 'worker.py')
 
     def __init__(self, python, dll, model, bot, east=False, players=4):
-        self.cmd = [python, '-I', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot, '--players', str(players)] + ['--east'] * bool(east)
+        self.cmd = [python, '-I', '-X', 'utf8', self.WORKER, '--dll', os.path.abspath(dll), '--model', os.path.abspath(model), '--bot', bot, '--players', str(players)] + ['--east'] * bool(east)
         self.p, self.info = None, {}
+        self._said = deque(maxlen=20)
+        self._reader = None
         self._lock = threading.Lock()
+
+    def _last_words(self):
+        if self._reader:
+            self._reader.join(5)
+        self.p = None
+        return next((x.strip() for x in reversed(self._said) if x.strip()), '?')
 
     def ask(self, items):
         with self._lock:
             if self.p is None or self.p.poll() is not None:
-                self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                          encoding='utf-8', env=dict(os.environ, PYTHONUTF8='1'), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self._said.clear()
+                self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                          encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self._reader = threading.Thread(target=self._said.extend, args=(self.p.stderr,), daemon=True)
+                self._reader.start()
                 line = self.p.stdout.readline()
                 if not line:
-                    raise RuntimeError('worker did not start')
+                    raise RuntimeError(f'worker did not start: {self._last_words()}')
                 self.info = json.loads(line)
-            self.p.stdin.write(json.dumps({'items': items}) + '\n')
-            self.p.stdin.flush()
-            line = self.p.stdout.readline()
-        if not line:
-            raise RuntimeError('worker exited')
+            try:
+                self.p.stdin.write(json.dumps({'items': items}) + '\n')
+                self.p.stdin.flush()
+                line = self.p.stdout.readline()
+            except OSError:
+                line = ''
+            if not line:
+                raise RuntimeError(f'worker exited: {self._last_words()}')
         out = json.loads(line)
         if 'error' in out:
             raise RuntimeError(out['error'])
+        if out.get('errors'):
+            raise RuntimeError('; '.join(map(str, out['errors'])))
         return out['rows']
 
     def close(self):
-        if self.p and self.p.poll() is None:
-            try:
-                self.p.stdin.close()
-                self.p.wait(10)
-            except Exception:
-                self.p.kill()
-        self.p = None
+        with self._lock:
+            if self.p and self.p.poll() is None:
+                try:
+                    self.p.stdin.close()
+                    self.p.wait(10)
+                except Exception:
+                    self.p.kill()
+            self.p = None

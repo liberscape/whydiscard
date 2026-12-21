@@ -188,6 +188,14 @@ function noDora(msgs, l, rnd = Math.random) {
         else f.m = f.m.replace(/\d(?=[\+\=\-])/, o[j].dapai.p[1]);
       }
     }
+  // 碰之后又加杠的，加杠里写的碰也要一致
+  for (const { gang: g } of o) {
+    const at = g ? g.m.search(/[\+\=\-]/) : -1;
+    if (at < 0) continue;
+    const five = x => x.replace(/0/g, '5'),
+      pon = o.find(x => x.fulou && x.fulou.l == g.l && five(x.fulou.m) == five(g.m.slice(0, at + 1)));
+    if (pon) g.m = pon.fulou.m + g.m.slice(at + 1);
+  }
   return o;
 }
 // 多记两样东西的牌桌：gen 是对每家的现物（自己切过的，以及立直后全场切出的），lz 是有没有立直

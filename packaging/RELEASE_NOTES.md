@@ -1,40 +1,54 @@
 # 为何切 / WhyDiscard / なぜ切る {version}
 
-[中文](#zh) · [English](#en) · [日本語](#ja)
-
 `{file}` · {size} MB
 SHA-256: `{sha256}`
 
-<a id="zh"></a>
-## 中文
+<details>
+<summary><b>中文</b>（点开）</summary>
 
 别的 AI 告诉你何切，它告诉你为何切。日麻**赛后**复盘软件，免费开源，永不收费。
 
-### 0.3.0 更新了什么
+### {version} 更新了什么
 
-这一版加入了**三人麻将**。**从旧版升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。
+这一版主要是修复问题，没有大的新功能。**从旧版升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。
 
-**三人麻将**
-- 四人麻将能做的都能做：逐步回放、失误列表、要素表、自选两个选择、让 LLM 检验理由、几个 AI 并排。打开牌谱时自动认出人数。
-- 拔北也是一次选择，AI 会评估该不该拔。要素表多了“自己拔的北”和“立直家拔的北”。
-- 主页“没有牌谱？先看示例”后面有三人麻将的示例，放好权重就能试。
+**PyTorch 运行环境装得上了**
+- 从 0.1.1 到 0.3.0，在设置里安装 PyTorch 运行环境，下载完以后总会失败，所以 RiichiLM 和 Miai 的显卡版一直用不了。这是软件的错，和你的电脑、网络无关。升级后再点一次安装就行，上次失败留下的几 GB 缓存也会一起清掉。
 
-**要用三人麻将，需要两样东西**
-- **三人麻将的 AI 权重。** 推荐 Hakugin（白銀）：在[它的下载页](https://github.com/Nagarashima/sanma-mahjong-ai-hakugin/releases)下载 `hakugin-v8-boost1b-best.pth`（95 MB），拖进窗口。它由别人训练，许可是 CC-BY-NC-SA-4.0，不能商用。也可以用 Miai 的三人模型。
-- **0.5.0 的牌谱保存脚本。** 旧脚本存不了三人牌谱。脚本管理器会自动更新；等不及的话，在 Tampermonkey 里手动检查更新，或从主页重新安装。
+**要素表更准**
+- 有些手的分数本身波动就大，多见于 Miai，或者你自选了很冷门的一张。以前会把这种波动也当成原因。现在遇到这样的手，影响要达到波动的 2 倍才算明显，所以“影响不明显”会比以前多。想用以前的标准，在设置的“失误、对比与时间轴”里关掉“高波动局面按 2 倍波动算不明显”。
+- 有一个要素在这手牌里去不掉时，以前整张要素表都没有。现在只跳过那一个，其余的照常算，并写明跳过了哪个。
+- 改正几种算错的情况：吃进来的宝牌没有算进去；你打出的红 5 被碰走、后来又被加杠的，“手里的宝牌”这一项算不出来；试算换别家坐庄时，没看你副露里的风牌，会凭空多出或少掉役牌。
 
-**四人麻将没有变**：结果和 0.2.0 一样。设置里的日麻 AI 现在分成四人和三人两组，各选各的。
+**失误列表**
+- 改正一局最后一手的两处错误：能和却没和的，会写成“你选了和，和 AI 一致”；宣告九种九牌的那一手没有列出来。
+
+**以前分析过的牌谱不会全部自动更正。** 想看更正后的结果，请重新导入那份牌谱。
+
+**其他修复**
+- “改条件重跑”里换手牌时，有时明明能换却说换不了，岭上摸来的牌一直换不了。
+- 提问后去看别的手，再翻回来看不到回答。
+- 分析途中回到主页，分析完又被拉回牌桌。
+- 从小窗口最大化以后，牌桌超出屏幕。
+- 切换语言后，有些报错没有跟着换，正在填的 LLM 设置会被清空。
+- 改了 Miai 的顺位设定以后，没有重新分析的按钮可点。
+- 提问时点“停止”，现在会马上断开和 LLM 服务商的连接。以前要等它再发来内容才断开，可能多花 token。
+- 检查 LLM 讲解的规则更准了：说得对的话少被退回重写，拿影响不明显的要素当原因的，更容易被拦下。
+- 换牌、暗牌、血战这类特殊规则的牌谱，会直接说明不支持。
+
+**牌谱保存脚本 0.5.1**
+- 牌谱数据不完整时，网页可能会卡死，已经修好。脚本管理器会自动更新，也可以从主页重新安装。
 
 **验证到什么程度**
-- 用网上公开的 4 场雀魂三人牌谱（友人场，对手是电脑，共 14 局）核对过：内容读取完整，和牌的番数、符数和雀魂的记录全部一致。
-- 用 Hakugin 自我对局的 411 个难局做过实验，拆要素的方法在三人麻将里同样成立，数字见 [实验结论](https://github.com/liberscape/whydiscard/blob/main/docs/实验结论.md)。
-- LLM 讲解三人麻将，用真实服务试过几次，没有发现说错规则或编造数字。
+- 在全新的 Windows 11 里测过全新安装和从 0.3.0 升级。
+- 在没有装过 Python 和微软运行库的 Windows 11 里，用安装好的软件实际装了一次 PyTorch 运行环境（CPU 版），装完能正常计算。
 
 **还没有验证的**
-- 还没有在雀魂网页里实际保存过三人牌谱，也没有用段位场的三人牌谱测过。遇到打不开或算得不对的，请到 [Issues](https://github.com/liberscape/whydiscard/issues) 告诉我们。
-- 没有在 Windows 10 上测过。国际服和日服也没有试过。
+- 显卡版的 PyTorch 运行环境，这次没有重新装过。
+- 向 LLM 提问的部分，改过之后只用模拟服务测过，没有用真实的 LLM 重新测。
+- 没有在 Windows 10 上测过。国际服和日服也没有试过，也还没有在雀魂网页里实际保存过三人牌谱。
 
-从 0.1.x 升级的，请也看一下 [0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素表的比法变了）和 [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（关于 LLM key 的安全提醒）的说明。其他已知的限制写在 [README](https://github.com/liberscape/whydiscard#readme) 里。
+从更早的版本升级的，请也看一下 [0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻将）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素表的比法变了）和 [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（关于 LLM key 的安全提醒）的说明。其他已知的限制写在 [README](https://github.com/liberscape/whydiscard#readme) 里。
 
 ### 安装
 
@@ -52,36 +66,54 @@ SHA-256: `{sha256}`
 
 **开发中使用了 AI**：本软件的代码、文档和翻译大部分是在人的指导下由 AI 编写的，英文和日文还没有经过母语者校对。已知的限制写在 README 里。发现错误请到 Issues 告诉我们。
 
-<a id="en"></a>
-## English
+</details>
+
+<details>
+<summary><b>English</b> (click to open)</summary>
 
 Other AIs tell you what to discard. This one tells you why. A **post-game** review app for riichi mahjong. Free and open source, and it always will be.
 
-### What changed in 0.3.0
+### What changed in {version}
 
-This version adds **three-player mahjong**. **To upgrade**, close the app and run the new installer. Your settings, analyzed games and weights are kept.
+This version mainly fixes problems and adds no major features. **To upgrade**, close the app and run the new installer. Your settings, analyzed games and weights are kept.
 
-**Three-player games**
-- Everything that works for four-player games works here too: replay, list of mistakes, factor charts, comparing any two choices, having the LLM test your reasons, and several AIs side by side. The app recognizes the number of players when you open a log.
-- Declaring kita is a choice like any other, and the AI judges whether you should. The factor chart has two new factors: "Your kita" and "Riichi player's kita".
-- A three-player sample is next to "No log yet? Try the sample" on the home page. It works as soon as you have added the weights.
+**The PyTorch runtime can be installed again**
+- From 0.1.1 to 0.3.0, installing the PyTorch runtime from the settings always failed after the download, so RiichiLM and the GPU version of Miai could not be used. This was a bug in the app, not a problem with your PC or network. After upgrading, just click install again. The several GB of cache left by the failed attempt will be removed as well.
 
-**You need two things for three-player games**
-- **Weights for a three-player AI.** Hakugin is recommended: download `hakugin-v8-boost1b-best.pth` (95 MB) from [its download page](https://github.com/Nagarashima/sanma-mahjong-ai-hakugin/releases) and drop it into the window. It was trained by someone else and is licensed under CC-BY-NC-SA-4.0, so commercial use is not allowed. Miai's three-player model works too.
-- **Version 0.5.0 of the log saver script.** Older versions cannot save three-player games. Your script manager updates it automatically. If you do not want to wait, check for updates in Tampermonkey or install it again from the home page.
+**More accurate factor charts**
+- On some hands the scores vary a lot by themselves. This is common with Miai, or when you pick a very unusual tile to compare. That variation used to be shown as if it were a reason. On such hands, an effect now has to be at least twice the variation to count as clear, so you will see "no clear effect" more often. To go back to the old standard, turn off "Treat factors within 2× noise as unclear on noisy hands" under Settings → Mistakes, comparison and timeline.
+- If one factor could not be removed from a hand, there used to be no factor chart at all. Now only that factor is skipped, the rest are calculated as usual, and the app tells you which one was skipped.
+- Fixed several wrong results: dora in a chi were not counted; "Dora in hand" could not be calculated if a red 5 you discarded was called for pon and later made into a kan; and when testing another player as dealer, wind tiles in your open melds were ignored, so yakuhai could appear or disappear.
 
-**Four-player games have not changed**: the results are the same as in 0.2.0. In the settings, the mahjong AIs are now split into a four-player and a three-player group, and you choose for each separately.
+**List of mistakes**
+- Fixed two errors on the last decision of a hand: passing on a win was shown as if you had won, in agreement with the AI, and declaring nine terminals and honors was missing from the list.
+
+**Games you analyzed before are not all corrected automatically.** To see the corrected results, import the log again.
+
+**Other fixes**
+- When rerunning with changes, swapping a tile in your hand was sometimes refused although it was possible, and tiles drawn from the dead wall could never be swapped.
+- If you asked a question, looked at another decision and came back, the answer was not shown.
+- If you went back to the home page during an analysis, you were pulled back to the table when it finished.
+- After maximizing a small window, the table did not fit on the screen.
+- After a change of language, some error messages stayed in the old language, and LLM settings you were still typing were cleared.
+- After changing the Miai placement setting, there was no button to analyze the log again.
+- Clicking "Stop" while asking a question now closes the connection to the LLM provider right away. It used to wait until the provider sent more data, which could cost extra tokens.
+- The checks on LLM explanations are more accurate: correct sentences are sent back for rewriting less often, and using a factor with no clear effect as a reason is caught more often.
+- Logs played under special rules, such as tile swapping, hidden tiles or play that continues after a win, are now clearly reported as not supported.
+
+**Log saver script 0.5.1**
+- Fixed: the page could freeze if the log data was incomplete. Your script manager updates the script automatically, or you can install it again from the home page.
 
 **What has been checked**
-- 4 three-player Mahjong Soul games published online (friendly rooms against computer players, 14 hands): everything was read completely, and the han and fu of every win matched Mahjong Soul's own record.
-- 411 hard spots from Hakugin's self-play: the method of separating factors holds up in three-player games as well. The figures are in the [experiment report](https://github.com/liberscape/whydiscard/blob/main/docs/实验结论.md) (Chinese only).
-- LLM explanations of three-player positions were tried a few times with a real service. No wrong rules or made-up numbers were found.
+- A new installation and an upgrade from 0.3.0, each on a clean Windows 11.
+- On a clean Windows 11 without Python or the Microsoft Visual C++ runtime, the installed app downloaded and installed the PyTorch runtime (CPU version), and it ran correctly afterwards.
 
 **Not verified yet**
-- No three-player game has yet been saved from the actual Mahjong Soul page, and no three-player ranked match has been tested. If a log does not open or something looks wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
-- The app has not been tested on Windows 10, and the script has not been tried on the international or Japanese servers.
+- The GPU version of the PyTorch runtime was not installed again for this release.
+- The changes to the LLM feature were tested only with a simulated service, not with a real LLM.
+- The app has not been tested on Windows 10, and the script has not been tried on the international or Japanese servers. No three-player game has yet been saved from the actual Mahjong Soul page.
 
-If you are upgrading from 0.1.x, please also read the notes for [0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0), which changed how the factor chart compares things, and [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1), which include a security notice about your LLM key. Other known limits are listed in the [README](https://github.com/liberscape/whydiscard/blob/main/README.en.md).
+If you are upgrading from an earlier version, please also read the notes for [0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0) (three-player mahjong), [0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0), which changed how the factor chart compares things, and [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1), which include a security notice about your LLM key. Other known limits are listed in the [README](https://github.com/liberscape/whydiscard/blob/main/README.en.md).
 
 ### Installation
 
@@ -99,36 +131,54 @@ If you are upgrading from 0.1.x, please also read the notes for [0.2.0](https://
 
 **Made with the help of AI**: most of the code, documents and translations were written by AI under human direction, and the English and Japanese texts have not been checked by native speakers yet. Known limits are listed in the README. If you find a mistake, please open an issue.
 
-<a id="ja"></a>
-## 日本語
+</details>
+
+<details>
+<summary><b>日本語</b>（クリックで開く）</summary>
 
 ほかの AI は「何切る」を教えます。これは「なぜ切る」を教えます。リーチ麻雀の**対局後**の検討ソフトです。無料のオープンソースで、今後も無料です。
 
-### 0.3.0 の変更点
+### {version} の変更点
 
-**三人麻雀**に対応しました。**以前の版からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。
+主に不具合の修正で、大きな新機能はありません。**以前の版からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。
 
-**三人麻雀**
-- 四人麻雀でできることはすべてできます。一手ずつの再生、ミスの一覧、要素グラフ、好きな二つの選択の比較、LLM による理由の検証、複数の AI の並列表示です。牌譜を開くと人数を自動で見分けます。
-- 北抜きも一つの選択として扱い、抜くべきかどうかを AI が評価します。要素グラフには「自分の北抜き」と「リーチ者の北抜き」が加わりました。
-- ホームの「牌譜がない場合はサンプルを見る」の横に、三人麻雀のサンプルがあります。重みを入れればすぐに試せます。
+**PyTorch 実行環境をインストールできるようになりました**
+- 0.1.1 から 0.3.0 までは、設定から PyTorch 実行環境をインストールすると、ダウンロード後に必ず失敗し、RiichiLM と Miai の GPU 版が使えませんでした。原因はソフトの不具合で、お使いの PC やネットワークの問題ではありません。更新後にもう一度インストールを押してください。失敗したときに残った数 GB のキャッシュも一緒に削除します。
 
-**三人麻雀を使うには、次の二つが必要です**
-- **三人麻雀用の AI の重み。** おすすめは Hakugin（白銀）です。[ダウンロードページ](https://github.com/Nagarashima/sanma-mahjong-ai-hakugin/releases)から `hakugin-v8-boost1b-best.pth`（95 MB）をダウンロードし、ウィンドウにドラッグしてください。ほかの方が学習したもので、ライセンスは CC-BY-NC-SA-4.0、商用利用はできません。Miai の三人麻雀モデルも使えます。
-- **牌譜保存スクリプト 0.5.0。** 以前のスクリプトでは三人麻雀の牌譜を保存できません。スクリプト管理ツールが自動で更新します。すぐに使いたい場合は、Tampermonkey で更新を確認するか、ホームから入れ直してください。
+**要素グラフがより正確に**
+- 局面によっては、点そのものが大きく変動します。Miai を使うときや、めったに選ばない牌を自分で選んで比べるときによく起こります。以前はこの変動まで理由として扱うことがありました。このような局面では、影響が変動の 2 倍以上のときだけ「明確」とするため、「影響は不明確」が以前より増えます。以前の基準に戻すには、設定の「ミス・比較・タイムライン」で「変動が大きい局面では 2 倍以内を不明確とする」をオフにしてください。
+- その手牌から外せない要素が一つあると、以前は要素グラフ全体が表示されませんでした。今後はその要素だけを飛ばし、残りは通常どおり計算して、どれを飛ばしたかを表示します。
+- 計算の誤りをいくつか修正しました。チーした牌の中のドラが数えられていませんでした。自分が切った赤 5 がポンされ、その後加槓された場合に「手牌のドラ」を計算できませんでした。親をほかの人に変えて計算するとき、自分が鳴いた風牌を見ていなかったため、役牌が増えたり消えたりすることがありました。
 
-**四人麻雀は変わりません**：結果は 0.2.0 と同じです。設定の麻雀 AI は四人麻雀用と三人麻雀用に分かれ、それぞれ別に選べます。
+**ミスの一覧**
+- 局の最後の一手の誤りを二つ修正しました。見逃した和了が「和了を選び、AI と同じ」と表示されていました。九種九牌を宣言した一手が一覧に出ていませんでした。
+
+**以前に解析した牌譜は、すべてが自動で直るわけではありません。** 修正後の結果を見るには、その牌譜をもう一度読み込んでください。
+
+**そのほかの修正**
+- 条件を変えて再計算するとき、変えられるはずの手牌を変えられないことがあり、嶺上牌はまったく変えられませんでした。
+- 質問したあとに別の局面を見てから戻ると、回答が表示されませんでした。
+- 解析中にホームへ戻っても、解析が終わると卓の画面に引き戻されました。
+- 小さいウィンドウを最大化すると、卓が画面からはみ出しました。
+- 言語を切り替えても一部のエラーは元の言語のままで、入力中の LLM の設定も消えていました。
+- Miai の順位設定を変えても、解析し直すボタンが出ませんでした。
+- 質問中に「停止」を押すと、LLM の提供元との接続をすぐに切るようになりました。以前は次のデータが届くまで切れず、余分なトークンを使うことがありました。
+- LLM の説明の検査がより正確になりました。正しい文が書き直しになることが減り、影響が不明確な要素を理由にした文は見つけやすくなりました。
+- 牌の交換、伏せ牌、和了後も続く形式など、特殊ルールの牌譜は、対応していないことをはっきり表示します。
+
+**牌譜保存スクリプト 0.5.1**
+- 牌譜のデータが途中で切れていると、ページが固まることがある不具合を修正しました。スクリプト管理ツールが自動で更新します。ホームから入れ直すこともできます。
 
 **確認したこと**
-- ネット上に公開されている雀魂の三人麻雀の牌譜 4 対局（友人戦、相手はコンピューター、計 14 局）で確認しました。内容はすべて読み取れ、和了の翻数と符数も雀魂の記録とすべて一致しました。
-- Hakugin の自己対局から選んだ 411 の難所で実験し、要素を分ける方法が三人麻雀でも成り立つことを確かめました。数値は[実験の結論](https://github.com/liberscape/whydiscard/blob/main/docs/实验结论.md)（中国語のみ）にあります。
-- LLM による三人麻雀の説明は、実際のサービスで数回試しました。ルールの間違いや作り話の数値は見つかっていません。
+- まっさらな Windows 11 で、新規インストールと 0.3.0 からの更新を確認しました。
+- Python も Microsoft Visual C++ ランタイムも入っていない Windows 11 で、インストールしたソフトから PyTorch 実行環境（CPU 版）を実際に入れ、正常に計算できることを確認しました。
 
 **まだ確認していないこと**
-- 雀魂のページから三人麻雀の牌譜を実際に保存したことはまだなく、段位戦の三人麻雀の牌譜でも試していません。開けない牌譜やおかしな結果があれば、[Issues](https://github.com/liberscape/whydiscard/issues) でお知らせください。
-- Windows 10 では確認していません。国際版と日本版の雀魂でも試していません。
+- GPU 版の PyTorch 実行環境は、今回は入れ直していません。
+- LLM への質問機能は、今回の変更後は模擬サービスでのみ確認しました。実際の LLM では確認していません。
+- Windows 10 では確認していません。国際版と日本版の雀魂でも試していません。雀魂のページから三人麻雀の牌譜を実際に保存したこともまだありません。
 
-0.1.x から更新する場合は、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素グラフの比べ方の変更）と [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（LLM のキーに関するセキュリティの注意）の更新内容もご覧ください。そのほかのわかっている制限は [README](https://github.com/liberscape/whydiscard/blob/main/README.ja.md) に書いてあります。
+以前の版から更新する場合は、[0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻雀）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素グラフの比べ方の変更）、[0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（LLM のキーに関するセキュリティの注意）の更新内容もご覧ください。そのほかのわかっている制限は [README](https://github.com/liberscape/whydiscard/blob/main/README.ja.md) に書いてあります。
 
 ### インストール
 
@@ -145,3 +195,5 @@ If you are upgrading from 0.1.x, please also read the notes for [0.2.0](https://
 **ご注意**：スクリプトで牌譜を読み取ることを雀魂の運営が認めているとは限らず、アカウントに影響する可能性があります。対局後の検討専用です。数値は使用している AI の好みであり、正解ではありません。
 
 **開発に AI を使用しています**：本ソフトのコード、文書、翻訳の大部分は、人の指示のもとで AI が書いたものです。英語と日本語は、まだ母語話者の確認を受けていません。わかっている制限は README に書いてあります。間違いを見つけたら、Issues でお知らせください。
+
+</details>

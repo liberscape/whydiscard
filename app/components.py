@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 
 from . import local, models, net, service
-from .i18n import T, join
+from .i18n import T, join, why
 
 UV = {'version': '0.14.0', 'url': 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip',
       'sha256': '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'}
@@ -93,6 +93,23 @@ def _size(path):
     return n
 
 
+_size_cache = {}
+
+
+def _cached_size_gb(path, info):
+    """安装包体积（GB）：优先读安装时记在 component.json 里的数，老安装缓存一次避免每秒遍历数万文件"""
+    if isinstance(info, dict) and isinstance(info.get('size_gb'), (int, float)):
+        return info['size_gb']
+    try:
+        key = (str(path), os.stat(path / 'component.json').st_mtime_ns)
+    except OSError:
+        return 0
+    if key not in _size_cache:
+        _size_cache.clear()
+        _size_cache[key] = round(_size(path) / 2**30, 1)
+    return _size_cache[key]
+
+
 def riichilm():
     """装好的 RiichiLM 环境：{'python', 'src', 'variant', 'device'}；没装好返回 None"""
     c = root() / 'riichilm'
@@ -101,7 +118,8 @@ def riichilm():
     if not info or not py.exists() or not (c / 'src' / 'mahjong').is_dir():
         return None
     return {'python': str(py), 'src': str(c / 'src'), 'variant': info.get('variant'),
-            'device': 'cpu' if info.get('variant') == 'cpu' else 'auto', 'commit': info.get('commit')}
+            'device': 'cpu' if info.get('variant') == 'cpu' else 'auto', 'commit': info.get('commit'),
+            'size_gb': _cached_size_gb(c, info)}
 
 
 def akochan():
@@ -120,7 +138,7 @@ def status():
     return {
         'gpu': gpu(),
         'variants': VARIANTS,
-        'riichilm': {'installed': bool(rl), 'variant': rl and rl['variant'], 'size_gb': round(_size(root() / 'riichilm') / 2**30, 1) if rl else 0},
+        'riichilm': {'installed': bool(rl), 'variant': rl and rl['variant'], 'size_gb': rl['size_gb'] if rl else 0},
         'akochan': {'installed': bool(akochan())},
         'job': job,
     }
@@ -230,12 +248,21 @@ def _riichilm_src(dest):
 VC_RUNTIME = ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140_threads.dll')
 
 
+def _vc_dir():
+    """安装版运行库所在目录：WhyDiscard.exe 启动时 sys.executable 是 WhyDiscard.exe，运行库在 python/ 下"""
+    for d in (Path(service.ROOT) / 'python', Path(sys.prefix), Path(sys.executable).parent):
+        if all((d / n).exists() for n in VC_RUNTIME):
+            return d
+    return Path(service.ROOT) / 'python'
+
+
 def _vc_runtime(venv):
     """PyTorch 要微软 VC 运行库，自己却不带：电脑上没装过就加载不了，装的是旧版也可能出错。
     把安装包附带的放到它旁边，它会先用这里的。从源码运行时不管，用电脑上的。"""
     if service.PACKAGED:
+        src = _vc_dir()
         for n in VC_RUNTIME:
-            shutil.copyfile(Path(sys.executable).with_name(n), venv / 'Lib' / 'site-packages' / 'torch' / 'lib' / n)
+            shutil.copyfile(src / n, venv / 'Lib' / 'site-packages' / 'torch' / 'lib' / n)
 
 
 def _install_riichilm(variant):
@@ -259,9 +286,10 @@ def _install_riichilm(variant):
     _riichilm_src(c)
     with open(c / 'component.json', 'w', encoding='utf-8') as h:
         json.dump({'variant': variant, 'python': PYTHON, 'torch': TORCH, 'packages': PACKAGES, 'commit': RIICHILM['commit'],
-                   'installed': time.strftime('%Y-%m-%d %H:%M')}, h, indent=1)
+                   'installed': time.strftime('%Y-%m-%d %H:%M'), 'size_gb': round(_size(c) / 2**30, 1)}, h, indent=1)
     _run([py, '-I', '-c', 'import torch, transformers; print("torch", torch.__version__, "cuda", torch.cuda.is_available())'], T('正在检查'))
     _swap(c, root() / 'riichilm')
+    _size_cache.clear()
     shutil.rmtree(root() / '.uv-cache', ignore_errors=True)            # 缓存有好几 GB，装完就删
 
 
@@ -319,9 +347,9 @@ def install(name, variant=None):
         except Cancelled:
             err = T('已取消')
         except Exception as e:                  # 失败原因原样给使用者看
-            err = str(e) or type(e).__name__
+            err = why(e)
         if err:
-            for d in ('riichilm-new', 'riichilm-dl'):
+            for d in ('riichilm-new', 'riichilm-dl', '.uv-cache'):
                 shutil.rmtree(root() / d, ignore_errors=True)
         with _lock:
             JOB.update(done=True, error=err, text=err or T('安装完成'), pct=None if err else 1, seconds=round(time.time() - JOB['started']))
@@ -362,6 +390,7 @@ def remove(name):
     if name == 'riichilm':
         _stop_using()
         _delete('riichilm', 'riichilm-old', 'python', '.uv-cache')
+        _size_cache.clear()
     elif name == 'akochan':
         models.forget('akochan')
         _delete('akochan')

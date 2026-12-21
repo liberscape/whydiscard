@@ -95,8 +95,11 @@ function parseRound(line) {
         fin: fin.split(',').map(Number),
         win: w.split('&').map(q => ({ seat: +q[1], tsumo: q[2] == 'z', pai: q.slice(3) })),
       };
-    } else if (o == 'L') res = { type: '途中流局' };
-    else if (o == 'W') res = { type: '荒牌流局', delta: (k.slice(1).split('&')[0] || '').split(',').filter(Boolean).map(Number) };
+    } else if (o == 'L') {
+      const [why, seat] = k.slice(1).split('@').map(Number);
+      res = { type: '途中流局', ...(why ? { why } : {}), ...(Number.isInteger(seat) ? { seat } : {}) };
+    } else if (o == 'W') res = { type: '荒牌流局', delta: (k.slice(1).split('&')[0] || '').split(',').filter(Boolean).map(Number) };
+    else if (o == '?') throw Error(`牌谱里有不认识的事件 ${raw.slice(1)}，多半是特殊规则的对局，暂不支持`); // 换牌、暗牌、血战……跳过它会分析出错的牌局
     else throw Error('不认识的记号 ' + raw);
   }
   return { ev, res, J, S, name: '东南西北'[ch] + (J + 1) + '局' + (+ben ? ben + '本场' : '') };

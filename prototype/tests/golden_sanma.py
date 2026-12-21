@@ -25,8 +25,8 @@ DEMO = os.path.join(os.path.dirname(H), 'app', 'demo', 'sanma.json')
 with tempfile.TemporaryDirectory() as t:  # 2026-12-21 定的基准
     f, P, D, F = analyze(DEMO, 1, t)
     T = {(q['round'], q['event']): q for q in F}
-    ck('决策数', len(D), 106)
-    ck('与AI一致', sum(d['actual'] == d['best'] for d in D), 77)
+    ck('决策数', len(D), 107)  # 含东 3 局宣告九种九牌的那一手
+    ck('与AI一致', sum(d['actual'] == d['best'] for d in D), 78)
     ck(
         '明显失误',
         sorted((d['round'], d['event']) for d in D if d['p_actual'] < 0.1 and d['p_best'] > 0.5 and d['actual'] != d['best']),

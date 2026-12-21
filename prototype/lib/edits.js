@@ -3,22 +3,13 @@
 const C = require('./core'),
   { M } = C,
   { toMjai } = require('./mjai'),
-  { nm } = require('./render');
+  { nm } = require('./render'),
+  { rng, newest, pickDealerShift } = require('./common');
 const REL = ['自家', '下家', '对面', '上家'];
 const IN = x => {
   const z = { E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' };
   return z[x] || (x.length == 3 ? x[1] + '0' : x[1] + x[0]);
 }; // mjai 牌名 -> 内部
-const rng = sd => {
-  let s = sd >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-};
 // 朴素危险度（对所有立直家取最大）：0 现物，1-3 较安全（字牌/筋），4-9 无筋，越大越危险
 function danger(v, l) {
   const s = C.seatPlayer(C.Seat, v, l),
@@ -88,16 +79,18 @@ function factors(v, l) {
   const F = rs.map(s => REL[(s - l + 4) % 4] + '立直');
   if (q.defen.some(x => Math.abs(x - 25000) >= 3000)) F.push('点数状况');
   if (q.zhuangfeng >= 1 && q.jushu >= 1) F.push('接近终局');
-  // 换亲家时，新亲家不能是自己或立直家，且自己的新自风不能是手里的对子/刻子（否则凭空多/少役牌）
-  const okWind = k => !(B.z[((l + k) % 4) + 1] >= 2) && !(B.z[l + 1] >= 2);
-  const ks = [1, 2, 3].filter(k => (4 - k) % 4 != l && okWind(k));
-  const k1 = ks.find(k => !rs.includes((4 - k) % 4)) ?? ks[0];
+  // 换亲家时，新亲家不能是自己或立直家，且自己新旧自风都不能是手牌或副露里的对子/刻子/杠（否则凭空多/少役牌）
+  const windCount = w =>
+    B.z[w + 1] +
+    p.shoupai._fulou.filter(f => f[0] == 'z' && f[1] == String(w + 1)).reduce((n, f) => n + (f.match(/\d/g) || []).length, 0);
+  const k1 = pickDealerShift(4, l, rs, 0, w => windCount(w) >= 2);
   if (k1) {
     if (l == 0) F.push('自己是亲家');
     else if (rs.includes(0)) F.push('立直家是亲家');
   }
   const ds = p.shan.baopai.map(b => C.idx(M.Shan.zhenbaopai(b)));
-  const own = t => B['mpsz'[(t / 9) | 0]][(t % 9) + 1] || p.shoupai._fulou.some(m => C.idx(m) == t);
+  const meldTiles = p.shoupai._fulou.flatMap(f => (f.match(/\d/g) || []).map(d => C.idx(f[0] + d)));
+  const own = t => B['mpsz'[(t / 9) | 0]][(t % 9) + 1] || meldTiles.includes(t);
   if (ds.some(own) || B.m[0] || B.p[0] || B.s[0] || p.shoupai._fulou.some(m => /0/.test(m))) F.push('手里的宝牌');
   const strip = S => {
     let m = v;
@@ -140,8 +133,9 @@ function check(e, v, l) {
     throw Error('values 要有自家、下家、对面、上家四个整数');
   if (e.op == 'scores') {
     if (e.values.some(x => x < 0 || x % 100)) throw Error('点数不能是负数，并且要是 100 的倍数');
-    for (const [s] of C.riichiSeats(v, l))
-      if (e.values[(s - l + 4) % 4] < 1000) throw Error(REL[(s - l + 4) % 4] + '已经立直，开局点数不能少于 1000');
+    for (let s = 0; s < 4; s++)
+      if (v.some(m => m.dapai && m.dapai.l == s && /\*/.test(m.dapai.p)) && e.values[(s - l + 4) % 4] < 1000)
+        throw Error(REL[(s - l + 4) % 4] + '已经立直，开局点数不能少于 1000');
   }
 }
 function stripOnly(v, l, edits) {
@@ -178,13 +172,24 @@ function apply(v, l, edits) {
     } else if (e.op == 'hand') {
       const a = IN(e.from),
         b = IN(e.to);
-      const z = m.filter(x => x.zimo && x.zimo.l == l && x.zimo.p == a);
-      if (z.length) z[z.length - 1].zimo.p = b;
+      const g = {};
+      for (const x of m[0].qipai.shoupai[l].match(/[mpsz]\d+/g)) g[x[0]] = [...x.slice(1)];
+      const i = (g[a[0]] || []).indexOf(a[1]);
+      // 0 是配牌，其余是第几个事件摸到的
+      const at = newest([
+        ...(g[a[0]] || []).filter(n => n == a[1]).map(() => ({ at: 0 })),
+        ...m.flatMap((x, n) => {
+          const z = x.zimo || x.gangzimo,
+            [d, f, k] = ['dapai', 'fulou', 'gang'].map(t => (x[t] && x[t].l == l ? x[t] : null));
+          if (z) return z.l == l && z.p == a ? [{ at: n }] : [];
+          if (d) return d.p.slice(0, 2) == a ? [{ n: 1, drawn: /_/.test(d.p) }] : [];
+          const s = f ? f.m.replace(/\d[\+\=\-]/, '') : k ? k.m.replace(/^(.).*[\+\=\-]/, '$1') : ''; // 从手里拿出来的那几张
+          return s[0] == a[0] ? [{ n: s.split(a[1]).length - 1 }] : [];
+        }),
+      ]);
+      if (at == null) throw Error('手里没有 ' + e.from);
+      if (at) (m[at].zimo || m[at].gangzimo).p = b;
       else {
-        const g = {};
-        for (const x of m[0].qipai.shoupai[l].match(/[mpsz]\d+/g)) g[x[0]] = [...x.slice(1)];
-        const i = (g[a[0]] || []).indexOf(a[1]);
-        if (i < 0) throw Error('手里没有 ' + e.from);
         g[a[0]].splice(i, 1);
         (g[b[0]] = g[b[0]] || []).push(b[1]);
         const val = x => (x == '0' ? 5 : +x);
@@ -243,6 +248,20 @@ function safer(v, l, tile, keep, most = 3) {
       if (!C.ok(m, l)) all.push(toMjai(m, l));
     }
   }
+  // 多家立直且各换一张撞到 4 张上限（或某家没有可换牌）时：退而在全部立直宣言之后的任意别家打牌里只换 1 张（立直后共同现物）
+  if (who.length > 1 && !all.length) {
+    const after = Math.max(...who.map(k => v.findIndex(m => m.dapai && m.dapai.l == k && /\*/.test(m.dapai.p))));
+    const shared = v.flatMap((m, i) => (i > after && m.dapai && m.dapai.l != l && !/\*/.test(m.dapai.p) && !C.called(v, i) && !near(C.idx(m.dapai.p)) ? [i] : []));
+    const seen = new Set();
+    for (let n = 0; n < most && shared.length; n++) {
+      const i = shared[Math.floor((n * shared.length) / most)];
+      if (seen.has(i)) continue;
+      seen.add(i);
+      const m = C.clone(v);
+      m[i].dapai.p = C.tile(t) + m[i].dapai.p.slice(2);
+      if (!C.ok(m, l)) all.push(toMjai(m, l));
+    }
+  }
   return { who: who.map(k => REL[(k - l + 4) % 4]), all };
 }
-module.exports = { factors, apply, danger, safer, REL, rng };
+module.exports = { factors, apply, danger, safer, newest, REL, rng };

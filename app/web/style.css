@@ -112,6 +112,7 @@ a { color: var(--accent); }
 .ctl { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; width: max-content; }
 .replay.flow { height: auto; display: block; overflow: visible; }
 .flow .right { margin-top: 16px; }
+.flow .stage { grid-template-rows: 28px var(--table) var(--hand) minmax(var(--ctrl), auto); }
 .replay.flow .detail { overflow: visible; }
 html[data-edge], html[data-edge] * { user-select: none !important; }
 html[data-edge=x], html[data-edge=x] * { cursor: ew-resize !important; }

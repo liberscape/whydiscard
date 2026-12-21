@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        用中文、英语、日语写都可以。**不要贴 LLM 的 key。** 牌谱文件里有四家的昵称，贴之前请想一下，或先把昵称改掉。
-        Chinese, English or Japanese are all fine. **Never paste your LLM key.** Log files contain the four players' names, so consider removing them first.
-        中国語・英語・日本語のどれでもかまいません。**LLM の key は貼らないでください。** 牌譜ファイルには4人の名前が含まれるので、必要なら消してから添付してください。
+        用中文、英语、日语写都可以。**不要贴 LLM 的 key。** 牌谱文件里有各家的昵称，贴之前请想一下，或先把昵称改掉。
+        Chinese, English or Japanese are all fine. **Never paste your LLM key.** Log files contain every player's name, so consider removing them first.
+        中国語・英語・日本語のどれでもかまいません。**LLM の key は貼らないでください。** 牌譜ファイルには全員の名前が含まれるので、必要なら消してから添付してください。
   - type: textarea
     id: what
     attributes:

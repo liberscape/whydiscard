@@ -270,9 +270,10 @@ def swaps_for(ai):
     return getattr(ai, 'swaps', None) or (SWAPS[:1] if getattr(ai, 'suit_symmetric', False) else SWAPS)
 
 
-def scores(js, ai=None):
+def scores(js, ai=None, red_fallback=True):
     """每个局面里各个动作的 logit（Mortal 是 Q 值，其他 AI 是倾向的对数），形状 (等价写法, 局面, 动作)，
-    动作已经换回原来的花色；-inf 是做不了。任意两个动作的比较都从它相减得到，不用为了换一对牌再跑一次"""
+    动作已经换回原来的花色；-inf 是做不了。任意两个动作的比较都从它相减得到，不用为了换一对牌再跑一次。
+    red_fallback：布尔值或按局面的布尔列表；剥离宝牌把赤5变成普通5时启用，手动换走赤5的 whatif 则关闭"""
     ai = ai or default()
     if not getattr(ai, 'uses_history', False):
         js = [{'id': j['id'], 'ev': j['ev']} for j in js]  # 不看历史的 AI 不用交换前几局
@@ -283,9 +284,11 @@ def scores(js, ai=None):
             for mp in swaps_for(ai)
         ]
     )
-    for red in (34, 35, 36):  # 剥离宝牌会把赤5变成普通5，这时“切赤5”要跟着换成“切5”
-        x = out[:, :, red]
-        out[:, :, red] = np.where(np.isfinite(x), x, out[:, :, ACT.index(ACT[red][:2])])
+    if red_fallback:
+        mask = np.ones((1, len(js)), bool) if red_fallback is True else np.asarray(red_fallback, bool)[None, :]
+        for red in (34, 35, 36):  # 剥离宝牌会把赤5变成普通5，这时“切赤5”要跟着换成“切5”
+            x = out[:, :, red]
+            out[:, :, red] = np.where(np.isfinite(x) | ~mask, x, out[:, :, ACT.index(ACT[red][:2])])
     return out
 
 
@@ -299,6 +302,6 @@ def gaps(Q, pairs):
     return V.mean(0), V.std(0)
 
 
-def balance(js, pairs, ai=None):
+def balance(js, pairs, ai=None, red_fallback=True):
     """scores 和 gaps 一步做完"""
-    return gaps(scores(js, ai), pairs)
+    return gaps(scores(js, ai, red_fallback=red_fallback), pairs)

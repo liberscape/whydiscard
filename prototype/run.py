@@ -70,6 +70,21 @@ def actual(ev, i, me):
     return None
 
 
+def ended(rd, i, q):
+    """一局停在第 i 个事件、后面没有自己的动作时，这一家实际做了什么：从这一局的结果判断；看不出来就返回 None。
+    q 是主 AI 的看法，只用来看哪些动作合法"""
+    res = rd.get('result')
+    if not res:
+        return 43 if int(np.argmax(q)) == 43 else None  # 牌谱没有写结果，只能当作和了
+    if any(w['seat'] == rd['id'] for w in res.get('win') or []):
+        return 43
+    if rd['ev'][i].get('actor') == rd['id']:
+        return 44 if res['type'] == '途中流局' and res.get('why') in (None, 1) and np.isfinite(q[44]) else None  # 自己摸牌后流局，九种九牌
+    if res['type'] == '途中流局' and res.get('why') == 5:
+        return 43 if np.isfinite(q[43]) else None  # 三家和了途中流局：能荣和的其余三家全都点了荣和，不是见逃
+    return 45 if np.isfinite(q[43]) else None  # 能荣和却没有和。只能吃碰的不算：可能是喊了但别家荣和优先
+
+
 def candidates(P):
     """需要做选择的局面（由 libriichi 判定，和用哪个 AI 无关）：[{round, event, actual}]"""
     if P.get('players') == 3:
@@ -121,11 +136,10 @@ def decisions(P, ais=None, progress=None):
     for d, q in zip(D, ais[0].logits_at(P, [(d['round'], d['event']) for d in D])):
         if not np.isfinite(q).any():
             continue  # 主 AI 认为这里不用选
-        b = int(np.argmax(q))
         if d['actual'] is None:
-            if b != 43:
+            d['actual'] = ended(P['rounds'][d['round']], d['event'], q)
+            if d['actual'] is None:
                 continue
-            d['actual'] = 43
         d.update(view(q, d['actual']))
         out.append(d)
     if len(ais) > 1:
@@ -280,7 +294,9 @@ def whatif(prep_file, req, tmp, ai=None, context=None):
     if context is not None:
         for j in [R['base']] + [c['j'] for c in good]:
             j['prefix'] = context(j)
-    m, sd = balance([R['base']] + [c['j'] for c in good], [(req['a'], req['b'])] * (1 + len(good)), ai)
+    # 只有 strip 剥离“手里的宝牌”时才把缺失的赤5回退为普通5；手动换手牌换走赤5时不能静默顶替
+    red_fb = [False] + [any(e.get('op') == 'strip' and '手里的宝牌' in (e.get('names') or []) for e in c.get('edits') or []) for c in good]
+    m, sd = balance([R['base']] + [c['j'] for c in good], [(req['a'], req['b'])] * (1 + len(good)), ai, red_fallback=red_fb)
     it = iter(zip(m[1:], sd[1:]))
     return {
         'base': float(m[0]),

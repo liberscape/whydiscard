@@ -1,0 +1,109 @@
+// 前端无浏览器自动化冒烟与回归测试：node app/tests/test_web.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web');
+let bad = 0;
+const test = (name, fn) => {
+  try {
+    fn();
+    console.log('通过', name);
+  } catch (e) {
+    bad++;
+    console.error('失败', name, e.message);
+  }
+};
+
+// 1. 全部前端脚本通过 Node 语法检查（含原生 ES Module）
+test('全部前端 JS 语法合法', () => {
+  for (const name of fs.readdirSync(WEB).filter(f => f.endsWith('.js'))) {
+    execFileSync(process.execPath, ['--check', path.join(WEB, name)], { stdio: 'pipe' });
+  }
+});
+
+// 2. 最小 DOM/存储垫片，直接导入前端 ESM 模块做行为回归测试
+const catalog = JSON.parse(fs.readFileSync(path.join(WEB, 'i18n.json'), 'utf8'));
+globalThis.window = globalThis;
+globalThis.document = {
+  documentElement: { lang: 'zh-CN' },
+  createElement: () => ({ style: {}, set innerHTML(_) {} }),
+  body: { prepend() {} },
+};
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN', languages: ['zh-CN'] }, configurable: true });
+globalThis.fetch = async () => ({ ok: true, json: async () => catalog });
+
+// 给 i18n/store 的顶层同步 XMLHttpRequest 提供本地文件垫片
+globalThis.XMLHttpRequest = class {
+  open(method, url) { this.url = url; }
+  send() {
+    this.status = 200;
+    this.responseText = this.url.includes('i18n.json') ? JSON.stringify(catalog) : JSON.stringify({ settings: {}, layout: {}, lang: 'zh' });
+  }
+};
+
+const util = await import(new URL('../web/util.js', import.meta.url));
+const factors = await import(new URL('../web/factors.js', import.meta.url));
+const manual = await import(new URL('../web/manual.js', import.meta.url));
+
+test('notice() 保留带 & 的 URL 且安全转义 XSS', () => {
+  const html = util.notice('见 https://example.com/a?x=1&y=2 与 <script>alert(1)</script>');
+  assert.ok(html.includes('href="https://example.com/a?x=1&#38;y=2"'), html);
+  assert.ok(!html.includes('<script>'), html);
+});
+
+test('applyThreshold() 按 noiseClear 开关动态提高门槛并重算 solo', () => {
+  const raw = {
+    clear: 0.5, noise: 0.4, total: 1.0, base: 0.2,
+    items: [
+      { name: '点数状况', value: 0.6, single: 0.9, clear: true },
+      { name: '手里的宝牌', value: 0.9, single: 0.9, clear: true },
+    ],
+  };
+  const off = util.applyThreshold(raw, false);
+  assert.equal(off.clear, 0.5);
+  assert.equal(off.items[0].clear, true);
+
+  const on = util.applyThreshold(raw, true);
+  assert.equal(on.clear, 0.8);
+  assert.equal(on.items[0].clear, false);
+  assert.equal(on.items[0].solo, true);
+  assert.equal(on.items[1].clear, true);
+});
+
+test('factorOne() 合计误差线不超出 0%~100% 画布范围', () => {
+  const d = { actual: '7m', best: '4s', candidates: [{ act: '7m', q: 1 }, { act: '4s', q: 0 }] };
+  const f = {
+    a: ['7m'], b: ['4s'], attack_defense: false, clear: 0.5, base: 1.0, total: 2.0, noise: 1.2,
+    items: [{ name: '点数状况', value: 1.0, single: 1.0, clear: true }],
+    combos: [], skipped: ['手里的宝牌'],
+  };
+  const html = factors.factorOne(d, f, { set: util.DEFAULTS, ais: [{ short: 'Mortal' }], multi: false, three: false, dot: () => '', sayIn: (_, x) => x });
+  const m = html.match(/class="err" style="left:([-\d.]+)%;width:([-\d.]+)%"/);
+  assert.ok(m, '未找到误差线');
+  const left = parseFloat(m[1]), right = left + parseFloat(m[2]);
+  assert.ok(left >= 0 && right <= 100, `误差线越界: [${left}%, ${right}%]`);
+  assert.ok(html.includes('手里的宝牌'), '应显示跳过要素提示');
+});
+
+test('manual.js 第 1 巡牌河为空时隐藏 river；不列自家的和被鸣走的牌', () => {
+  const empty = { table: { seats: [{ rel: '自家', river: [], riichi: false }, { rel: '下家', river: [], riichi: false }] } };
+  assert.ok(!manual.availableOps(empty, false).includes('river'));
+
+  const withRivers = {
+    table: {
+      seats: [
+        { rel: '自家', river: [{ t: '1m', called: false }, { t: '2m', called: true }], riichi: false },
+        { rel: '下家', river: [{ t: '3p', called: false }, { t: '4p', called: true }], riichi: true },
+      ],
+    },
+  };
+  assert.ok(manual.availableOps(withRivers, false).includes('river'));
+  assert.deepEqual(manual.riverSlots(withRivers.table), ['下家|0|3p']);
+});
+
+console.log(bad ? `\n${bad} 项失败` : '\n前端冒烟测试全部通过');
+process.exit(bad ? 1 : 0);

@@ -99,6 +99,7 @@ ABOUT = {
 }
 MAX = 3                                    # 最多同时比较几个：界面只有 3 种分得清的颜色（色盲也分得清），再多颜色就会重复
 _lock = threading.RLock()
+_saving = threading.Lock()
 _engines = {}
 
 
@@ -239,8 +240,7 @@ def scan(force=False):
                 seen.add(hit['sha256'])
                 out.append(_entry(f, hit, dll))
         try:
-            with open(_index_file(), 'w', encoding='utf-8') as h:
-                json.dump(fresh, h, ensure_ascii=False, indent=1)
+            local.write_json(_index_file(), fresh)
         except OSError:
             pass                                            # 只是缓存
         return out
@@ -249,12 +249,24 @@ def scan(force=False):
 WEIGHT_TYPES = ('.pth', '.pt', '.safetensors')
 
 
+def _is_riichilm_config(path):
+    try:
+        with open(path, encoding='utf-8') as h:
+            cfg = json.load(h)
+    except (OSError, ValueError):
+        return False
+    cfg = cfg.get('model', cfg) if isinstance(cfg, dict) else {}
+    return cfg.get('name') == 'qwen3' and str(cfg.get('input_schema', '')).startswith('majang-policy')
+
+
 def add(name, size, read):
     """界面上选的或拖进来的权重：边收边写进模型文件夹，认得出来才留下。read(n) 读下一段。
 
-    返回 scan() 里的那一条。文件不能用时抛 ValueError(原因)，不留下任何东西"""
+    返回 scan() 里的那一条（RiichiLM 配套 .json 配置返回 {'name', 'sidecar': True}）。文件不能用时抛 ValueError(原因)，不留下任何东西"""
     name = os.path.basename(str(name).replace('\\', '/')).strip().lstrip('.')
-    if not name.lower().endswith(WEIGHT_TYPES) or any(c in '<>:"|?*' or ord(c) < 32 for c in name):
+    low = name.lower()
+    is_json = low.endswith('.json')
+    if (not low.endswith(WEIGHT_TYPES) and not is_json) or any(c in '<>:"|?*' or ord(c) < 32 for c in name):
         raise ValueError(T('请选权重文件（.pth、.pt 或 .safetensors）。'))
     tmp = folder() / f'.import-{uuid.uuid4().hex[:8]}'                # 点开头的文件夹不会被扫描到
     tmp.mkdir()
@@ -267,6 +279,16 @@ def add(name, size, read):
                     raise ValueError(T('文件没有读完整，请再试一次。'))
                 h.write(b)
                 left -= len(b)
+        if is_json:
+            if not _is_riichilm_config(tmp / name):
+                raise ValueError(T('请选权重文件（.pth、.pt 或 .safetensors）。'))
+            with _lock:
+                os.replace(tmp / name, folder() / name)
+            return {'name': name, 'sidecar': True}
+        if low.endswith('.pt'):
+            side = folder() / (Path(name).stem + '.json')
+            if side.exists():
+                shutil.copyfile(side, tmp / side.name)
         info = _identify(str(tmp / name))
         if info.get('problem'):
             why = T(info['problem'][0], **info['problem'][1])
@@ -315,7 +337,7 @@ def _entry(path, hit, dll):
     players = 3 if hit.get('players') == 3 else 4
     if kind == 'miai' and players == 3:
         cost = COST['miai-3p-gpu' if cost is COST['miai-gpu'] else 'miai-3p']
-    if kind == 'hakugin' and not problem and not _sanma_library():
+    if players == 3 and kind in ('hakugin', 'miai') and not problem and not _sanma_library():
         problem = ['找不到三人麻将的引擎 sanma/libriichi.pyd，这一版软件可能不完整', {}]
     if kind == 'mortal':
         detail = T('Mortal v{v} · {c} 通道 × {b} 块', v=hit['version'], c=hit['channels'], b=hit['blocks'])
@@ -379,16 +401,18 @@ def bot(players=4):
 def save(selected=None, bot=None, players=4):
     if players not in KEYS:
         raise ValueError
-    s, (sel, which) = settings(), KEYS[players]
-    if selected is not None:
-        if not isinstance(selected, list) or not all(isinstance(x, str) for x in selected) or len(set(selected)) != len(selected) or len(selected) > MAX:
-            raise ValueError
-        s[sel] = selected
-    if bot is not None:
-        if bot not in BOTS[players]:
-            raise ValueError
-        s[which] = bot
-    local.write_json(_settings_file(), s)
+    sel, which = KEYS[players]
+    if selected is not None and (not isinstance(selected, list) or not all(isinstance(x, str) for x in selected) or len(set(selected)) != len(selected) or len(selected) > MAX):
+        raise ValueError
+    if bot is not None and bot not in BOTS[players]:
+        raise ValueError
+    with _saving:                              # 接连点几下时，读和写之间不能插进另一次
+        s = settings()
+        if selected is not None:
+            s[sel] = selected
+        if bot is not None:
+            s[which] = bot
+        local.write_json(_settings_file(), s)
     return s
 
 
@@ -429,7 +453,7 @@ def engine(entry):
         if key not in _engines:
             if entry['kind'] == 'mortal':
                 import mortal_net
-                _engines[key] = mortal_net.default() if entry['default'] else mortal_net.Mortal(entry['file'])
+                _engines[key] = mortal_net.Mortal(entry['file'])
             elif entry['kind'] == 'hakugin':
                 import hakugin
                 _engines[key] = hakugin.Hakugin(entry['file'])

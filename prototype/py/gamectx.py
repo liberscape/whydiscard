@@ -50,14 +50,13 @@ WINDS = 'ESWN'
 
 
 def rotate(events, k):
-    """事件里的座位整体平移 k（原来第 s 家的人坐到第 (s+k)%4 家），和 prototype/lib/edits.js 的 shiftSeats 一样。
-    局名（场风、第几局、亲家位置）不动"""
+    """事件里的座位整体平移 k（原来第 s 家的人坐到第 (s+k)%4 家），前序局的亲家 oya 也跟着平移以保持与首摸 actor、各家自风一致"""
     if not k:
         return list(events)
     out = []
     for e in events:
         e = dict(e)
-        for f in ('actor', 'target'):
+        for f in ('actor', 'target', 'oya'):
             if isinstance(e.get(f), int):
                 e[f] = (e[f] + k) % 4
         for f in ('tehais', 'scores', 'deltas'):

@@ -40,7 +40,7 @@ class 三人示例牌谱(unittest.TestCase):
 
     def test_每一手都能打开且数据自洽(self):
         o, kita = self.a.overview(), 0
-        self.assertEqual((o['players'], o['total'], o['same'], [x['name'] for x in o['ais']]), (3, 106, 77, ['Hakugin V8']))
+        self.assertEqual((o['players'], o['total'], o['same'], [x['name'] for x in o['ais']]), (3, 107, 78, ['Hakugin V8']))      # 含宣告九种九牌的那一手
         for h in o['hands']:
             d = self.a.detail(h['round'], h['event'])
             t, me = d['table'], d['table']['seats'][0]

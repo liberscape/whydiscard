@@ -163,7 +163,7 @@ def inspect(text):
 
 @contextlib.contextmanager
 def _node_errors():
-    """里面要调用 Node 的，失败时把它的报错换成看得懂的"""
+    """里面要调用 Node 或日麻 AI 的，失败时把报错换成看得懂的"""
     try:
         yield
     except load().NodeError as e:
@@ -171,6 +171,10 @@ def _node_errors():
             raise UserError(T('找不到 Node，请先安装 Node 18 或更新的版本。')) from None
         hit = re.search(r'^(?:\w*Error): (.*)$', str(e), re.M)
         raise UserError(from_engine(hit.group(1)) if hit else T('改牌谱的程序没有跑成：{e}', e=str(e)[-300:])) from None
+    except Exception as e:
+        if hasattr(e, 'template'):              # 日麻 AI 中途退出之类
+            raise _engine_error(e) from None
+        raise
 
 
 def frozen(x):
@@ -332,7 +336,7 @@ class Analysis:
             self.D = saved['decisions']
             self._variants(run)
         now = {e['id']: e for e in models.scan()}
-        self.ais = [{**now.get(e['id'], e), 'bot': e.get('bot')} for e in saved['ais']]
+        self.ais = [{**now.get(e['id'], e), 'bot': e.get('bot'), **({'east': bool(e.get('east', self.east))} if e.get('kind') == 'miai' else {})} for e in saved['ais']]
         self.names, self.engines = saved['names'], [None] * len(self.ais)
         usable = [e['id'] in now and not now[e['id']]['problem'] for e in self.ais]
         self.decisions = {(d['round'], d['event']): d for d in self.D}
@@ -383,7 +387,8 @@ class Analysis:
     def _engine(self, n):
         """第 n 个 AI 的推理对象。回看时用到了才载入"""
         import weights
-        if self.engines[n] is None:
+        if self.engines[n] is None or getattr(self.engines[n], '_closed', False):
+            self.engines[n] = None
             if not os.path.exists(self.ais[n]['file']):
                 raise NoLongerHere(T('现在找不到当时用的 AI：{ai}。已有的结果照常能看，但没法再重跑。', ai=self.names[n]))
             try:
@@ -624,7 +629,7 @@ class Analysis:
         return {'id': self.id, 'seat': self.seat, 'time': self.made, 'players': self.players, 'hands': hands, 'rounds': rounds, 'east': self.east,
                 'same': sum(h['same'] for h in hands), 'total': len(hands),
                 'thresholds': {'best': MISTAKE_BEST, 'actual': MISTAKE_ACTUAL},
-                'ais': [{'name': n, 'short': e['name'], 'kind': e['kind'], 'id': e['id'], 'east': bool(e.get('east'))} for n, e in zip(self.names, self.ais)],
+                'ais': [{'name': n, 'short': e['name'], 'kind': e['kind'], 'id': e['id'], 'east': bool(e.get('east')), **({'bot': e.get('bot')} if e['kind'] == 'miai' else {})} for n, e in zip(self.names, self.ais)],
                 'factors_left': self.factor_status()['left']}
 
     def replay(self, round_):
@@ -723,7 +728,7 @@ class Analysis:
         if f is None and (not row or row[0] not in UNREADY):
             return None
         q = self.V[key]
-        return self._shape(key, q['a'], q['b'], q['why'], q['F'], row)
+        return self._shape(key, q['a'], q['b'], q['why'], q['F'], row, q.get('skipped'))
 
     def compare(self, round_, event, a, b, wait=1.2):
         """使用者自选的两个选择 → 要素表，写法同 detail()['factors']。轮到自己选的任何一手都可以。
@@ -733,7 +738,8 @@ class Analysis:
             raise UserError(T('要比较的两边必须是这一手能做的选择。'))
         if a == b:
             raise UserError(T('要比较的两边不能相同。'))
-        F, run = self._case(key)['F'], load()
+        case = self._case(key)
+        F, run = case['F'], load()
         with self._mx:
             row = self.M.setdefault(key, [PENDING] * len(self.ais))
             for n, m in enumerate(row):
@@ -748,7 +754,7 @@ class Analysis:
         tables = [run.pair_table(m, a, b, F) if isinstance(m, dict) else m for m in row]
         if tables[0] is None:
             raise UserError(T('做不了：剥离要素后，这一手已经做不了要比较的动作'))
-        return self._shape(key, [a], [b], '自选', F, tables)
+        return self._shape(key, [a], [b], '自选', F, tables, case.get('skipped'))
 
     def _gap(self, key, a, b):
         """两边危险度差多少，正数是 a 更危险。没人立直、或在选吃碰时，没有“进攻/防守”可言，算 0"""
@@ -759,13 +765,13 @@ class Analysis:
         danger = lambda side: max(99 if x == 'reach' else tiles[red.get(x, x)].get('danger', 0) for x in side)
         return danger(a) - danger(b)
 
-    def _shape(self, key, a, b, why, names, tables):
+    def _shape(self, key, a, b, why, names, tables, skipped=None):
         """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b"""
         d, gap = self.decisions[key], self._gap(key, a, b)
         views = [None if v is None else _softmax(v['q']) for v in d.get('by') or [d]]
         cold = [{'side': s, 'ais': [n for n, p in enumerate(views) if p and max(p.get(x, 0) for x in side) < COLD]} for s, side in (('a', a), ('b', b))]
         out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”“攻防难局”会误导，界面只写牌名
-               'cold': [x for x in cold if x['ais']]}
+               'cold': [x for x in cold if x['ais']], **({'skipped': list(skipped)} if skipped else {})}
         f = tables[0]
         if f in UNREADY:
             return {f: True, **out}
@@ -828,6 +834,21 @@ class Analysis:
 def premise(f):
     """要素表换成“别家立直当作前提”的看法。没人立直时原样。界面里的 factorsOf() 做的是同一件事"""
     return {**f, **f['given']} if f and f.get('given') else f
+
+
+def with_threshold(f, noise_clear=False):
+    """按开关把“明显”门槛提高到 max(CLEAR, 2*noise)（保护冷门选择和 Miai 等高尺度 AI 不把花色波动当成原因）。"""
+    if not f or not noise_clear or 'noise' not in f:
+        return f
+    thr = max(f.get('clear', CLEAR), round(2 * float(f['noise']), 2))
+    if thr <= f.get('clear', CLEAR):
+        return f
+    relabel = lambda items: [{**x, 'clear': abs(x['value']) >= thr, **({'solo': True} if abs(x['value']) < thr <= abs(x['single']) else {'solo': False})} for x in items]
+    clean = lambda items: [{k: v for k, v in x.items() if k != 'solo' or v} for x in relabel(items)]
+    out = {**f, 'clear': thr, 'items': clean(f['items'])}
+    if f.get('given'):
+        out['given'] = {**f['given'], 'items': clean(f['given']['items'])}
+    return out
 
 
 def _softmax(q):

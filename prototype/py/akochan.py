@@ -64,16 +64,20 @@ class _Host:
     """一个 akochan_host.exe 进程；死掉了就重启"""
     def __init__(self, folder):
         self.folder, self.p = folder, None
+        self._lock = threading.Lock()
 
     def _start(self):
         env = dict(os.environ, OMP_NUM_THREADS=str(THREADS))
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        self.p = subprocess.Popen([os.path.join(self.folder, EXE), 'setup_mjai.json'], cwd=self.folder, env=env, creationflags=flags,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8')
+        try:
+            self.p = subprocess.Popen([os.path.join(self.folder, EXE), 'setup_mjai.json'], cwd=self.folder, env=env, creationflags=flags,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8')
+        except OSError as e:                # 被杀毒软件拦下、文件坏了
+            raise EngineError('Akochan 启动失败：{e}', e=str(e)) from None
 
     def ask(self, pid, events):
         """返回 ai_review 的结果（候选列表）；Akochan 出错或退出时返回 None"""
-        for _ in range(2):
+        with self._lock:
             if self.p is None or self.p.poll() is not None:
                 self._start()
             try:
@@ -85,19 +89,29 @@ class _Host:
             if line:
                 out = json.loads(line)
                 return out.get('ok')
-            self.p.wait()                   # 崩溃：重启后换下一手，这一手不再重试
-            self.p = None
-            return None
-        return None
-
-    def close(self):
-        if self.p and self.p.poll() is None:
-            self.p.stdin.close()
             try:
-                self.p.wait(5)
+                self.p.wait(5)              # 崩溃：重启后换下一手，这一手不再重试
             except subprocess.TimeoutExpired:
                 self.p.kill()
-        self.p = None
+                try:
+                    self.p.wait(5)
+                except subprocess.TimeoutExpired:
+                    pass
+            self.p = None
+            return None
+
+    def close(self):
+        with self._lock:
+            if self.p and self.p.poll() is None:
+                try:
+                    self.p.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.p.wait(5)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()
+            self.p = None
 
 
 def _chi_kind(pai, consumed):
@@ -172,6 +186,7 @@ class Akochan:
         self.hosts = [_Host(folder) for _ in range(n)]
         self._free = list(self.hosts)
         self._cv = threading.Condition()
+        self._closed = False
         self.pool = ThreadPoolExecutor(n)
 
     def _one(self, me, events):
@@ -181,15 +196,17 @@ class Akochan:
         send, mode, call = d
         send = [dict(send[0], kyoku_first=0, aka_flag=True)] + list(send[1:])     # 半庄、有赤宝牌
         with self._cv:
-            while not self._free:
+            while not self._free and not self._closed:
                 self._cv.wait()
+            if self._closed:
+                raise EngineError('Akochan 已关闭')
             h = self._free.pop()
         try:
             res = h.ask(me, send)
         finally:
             with self._cv:
                 self._free.append(h)
-                self._cv.notify()
+                self._cv.notify_all()
         return _logits(res, mode, call)
 
     def _many(self, jobs):
@@ -207,6 +224,9 @@ class Akochan:
         return np.where(np.isnan(q), -np.inf, q)
 
     def close(self):
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
         for h in self.hosts:
             h.close()
         self.pool.shutdown(wait=False)

@@ -19,27 +19,45 @@ _KANJI = '一二三四五六七八九'
 _CJK_TILE = re.compile(r'(?<![\d.])(?:赤|red )?((?:[1-9](?:\s*[-–~、和・/]\s*[1-9])*)|[%s](?=[萬筒索饼万])(?!万[点多]))\s*([万萬饼索筒条]|マン|ピン|ソー|ソウ|[mps](?![a-z]))(?!\d*点)' % _KANJI, re.I)
 _EN_TILE = re.compile(r'(?<![\d.,])(?:red )?([1-9](?:(?:\s*(?:[-–/,&]|and|or)\s*|)[1-9])*)[\s-]*(characters?|circles?|bamboos?|dots?|man|pin|sou|[mps])(?![a-z])', re.I)
 _NUM = re.compile(r'(?<![\d.])([+\-−－]?)\s*(\d[\d,，]*(?:\.\d+)?)')
+_HONOR_MAP = {
+    '东': '东#风', '東': '东#风', 'east': '东#风',
+    '南': '南#风', 'south': '南#风',
+    '西': '西#风', 'west': '西#风',
+    '北': '北#风', 'north': '北#风',
+    '白': '白#牌', '白板': '白#牌', 'white': '白#牌',
+    '发': '发#牌', '發': '发#牌', '发财': '发#牌', 'green': '发#牌',
+    '中': '中#牌', '红中': '中#牌', 'red': '中#牌',
+}
+_TILE_KEYS = {'手牌', '刚摸到', '牌河', '副露', '宝牌', '宝牌指示牌', '选择', 'A', 'B', '牌', '正在决定', '改动'}
 
 LEX = {
     'zh': {
         'tile': _CJK_TILE, 'drop': r'第\s*1\s*局|赤\s*5',
+        'honor': r'(?:打|切|留|拆|摸|碰|杠|听|单骑)[到掉出下着过]?\s*([东南西北白发發中])(?=[\s，。、；：！？,.;:!?（()）”」"\'』\]]|$|和|或|与|跟|会|就会|是|更|也|之?后|再|对子|刻子)|(白板|发财|红中)|(?<![一-鿿])([白发發中])(?:牌|对子|刻子?|暗刻|单骑|孤张)|([东南西北])风(?:对子|刻子?|暗刻|单骑|孤张)',
         'count': (r'([一二两三四五六])\s*(?:向听|枚)', dict(zip('一二两三四五六', (1, 2, 2, 3, 4, 5, 6)))),
         'ratio': r'[\d一二三四五六七八九十半两]\s*[成倍](?![立为了功本绩])|一半|[一二三四五六七八九]分之',
-        'banned': r'期望值|期待值|正确答案|得点|胜率|铳率|和了率|和牌率|百分之|占比',
+        'banned': r'期望值|期待值|正确答案|得点(?!数)|胜率|铳率|和了率|和牌率|百分之|占比',
         'neg': r'不明显|几乎|没什么|没有|不大|很小|微弱|忽略|不成立|无关|不是|并非|看不出|不算',
+        'neg_after': r'影响(?:不大|很小|微弱|有限)|几乎没|没(?:有|什么).{0,4}影响|(?:不是|并非|不算|不能算|算不上).{0,6}(?:原因|关键|重点|明显|决定)|不成立|无关|看不出|不明显|不支持',
+        'effect': '影响',
         'cause': r'因为|所以|原因|关键|主要|决定|导致|使得|推动|理由成立|影响最大|影响很大|影响明显|起了|起作用|支持进攻|支持防守|让你|让 ?AI|更应该',
+        'kita_dora': r'拔北(?:带来|算|给)?的?宝牌|拔的北.{0,6}宝牌|北风宝牌',
         'alias': {'点数状况': ('点数',), '接近终局': ('终局',), '手里的宝牌': ('宝牌',), '自己是亲家': ('自己是亲', '你是亲'), '立直家是亲家': ('立直家是亲',),
                   '自己拔的北': ('你拔的北', '你拔北', '自己拔北'), '立直家拔的北': ('立直家拔北', '下家拔的北', '上家拔的北', '对手拔的北')},
         'sentence': r'[。；！？\n]', 'clause': r'[，,、：]', 'follow': r'这|它|是', 'gap': 8, 'none': r'没有找到|没找到|看不出',
     },
     'en': {
         'tile': _EN_TILE, 'drop': r'\b(?:east|south|west|north)\s*\d(?:\s*-\s*\d)?\b|\b[eswn]\d(?:-\d)?\b|\bhand 1\b|\b1st\b|\bred fives?\b|\bred 5s?\b',
+        'honor': r'\b(?:discard|cut|keep|drop|play|pon|kan|wait(?:ing)? on)\s+(?:the\s+)?(east|south|west|north|white|green|red)(?=\s*(?:[.,;:!?)"”]|$)|\s+(?:and|or|is|was|now|here|first|instead|would|because|since|when|if|over|tiles?)\b)|\b(white|green|red)\s+dragons?\b|\b(east|south|west|north)\s+wind\s+(?:tiles?|pair|triplet|pon)\b',
         'count': (r'\b(one|two|three|four|five|six)[\s-]*(?:shanten|away|tiles?)\b|\b(iishanten|ryanshanten|sanshanten)\b',
                   {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'iishanten': 1, 'ryanshanten': 2, 'sanshanten': 3}),
         'ratio': r'\bhalf (?:of|the|as)\b|\b(?:a|one|two|three)[\s-](?:third|quarter|fifth)s?\b|\btwice\b|\b(?:double|triple)[sd]?\b(?! riichi)|\b(?:[\d.]+|two|three|four|five|several)[\s-]+times\b|\b[\d.]+x\b|\b\w+-?fold\b(?<!push/fold)(?<!push-fold)(?<!\bfold)',
         'banned': r'\bexpected (?:value|score|points)\b|\bEV\b|\b(?:right|correct) answer\b|\bwin(?:ning)? rate\b|\bdeal-?in (?:rate|chance|probability|risk of)\b|\bprobability\b|\bpercent(?:age)?\b|\bproportion\b',
         'neg': r"\bno\b|\bnot\b|n't\b|n’t\b|\bbarely\b|\bhardly\b|\blittle\b|\bnegligible\b|\bunclear\b|\bminor\b|\birrelevant\b|\bwithout\b|\brather than\b|\bnothing\b|\bnor\b|\bneither\b|\bcannot\b",
+        'neg_after': r"\b(?:no|little)(?: (?:clear|real|visible|noticeable|significant))? (?:effect|impact|influence)\b|\btoo small\b|\bbarely\b|\bhardly\b|\bnegligible\b|\bunclear\b|\bminor\b|\birrelevant\b|\bnot (?:a |the )?(?:main |key |clear )?(?:reason|factor|cause|driver)\b|(?:does|did|do)(?:n't|n’t| not) (?:\w+ )?(?:matter|drive|explain|change|support|affect)",
+        'effect': '(?:effect|impact|influence)',
         'cause': r'\bbecause\b|\bdue to\b|\breasons?\b|\bkey\b|\bmain(?:ly)?\b|\bdecid\w+|\bdecisive\b|\bdriv\w+|\bdrove\b|\bpush(?:es|ed)?\b|\bmakes? (?:you|the ai|it)\b|\bmeans? you\b|\bbiggest\b|\blargest\b|\bmatter(?:s|ed)?\b|\bcaus\w+|\bled to\b|\bleads? to\b|\bshould\b|\bthat\'s why\b|\bso you\b',
+        'kita_dora': r'\bkita(?:\s+\w+){0,2}\s+dora\b|\bdora\s+(?:from|gained\s+\w+|by)\s+kita\b',
         'alias': {'点数状况': ('scores', 'your score', 'score situation', 'point situation', 'points', 'third place', 'placement'), '接近终局': ('near the end', 'end of the game', 'late in the game', 'endgame'), '手里的宝牌': ('dora',),
                   '自己是亲家': ('you are dealer', 'you are the dealer', 'your dealership', 'being dealer'), '立直家是亲家': ('riichi player is dealer', 'riichi player is the dealer', "dealer's riichi"),
                   '下家立直': ("shimocha's riichi", 'riichi from shimocha'), '对面立直': ("toimen's riichi", 'riichi from toimen'), '上家立直': ("kamicha's riichi", 'riichi from kamicha'),
@@ -49,12 +67,16 @@ LEX = {
     },
     'ja': {
         'tile': _CJK_TILE, 'drop': r'(?:第\s*)?1\s*局目?|赤\s*5|ドラ\s*5',
+        'honor': r'(?:(?<![一-龯])([東南西北白發発])|(?<![一-龯のるたいなだ])(中))(?:切り(?![替換上離])|を切(?!り?[替換])|打ち|単騎|対子|トイツ|暗刻|ポン|カン)',
         'count': (r'([一二三四五六])\s*(?:向聴|枚)|(イーシャンテン|リャンシャンテン|サンシャンテン)',
                   {**dict(zip('一二三四五六', range(1, 7))), 'イーシャンテン': 1, 'リャンシャンテン': 2, 'サンシャンテン': 3}),
         'ratio': r'[\d一二三四五六七八九十数]\s*(?:割|倍|分の)|半分|半数',
         'banned': r'期待値|正解|模範解答|得点|勝率|和了率|アガリ率|あがり率|放銃率|確率|パーセント|割合',
         'neg': r'ない|なかっ|なく|なさ|ません|ほとんど|ほぼ影響|小さ|わずか|不明確|無関係|無視|とは言え|いえず|ず、',
+        'neg_after': r'影響.{0,8}(?:ない|ありませ|小さ|わずか|不明確|ほとんど)|(?:理由|原因|決め手).{0,5}(?:ない|ありませ|なりませ|言え|いえ)|はっきりし(?:ない|ませ)|無関係|不明確|ほとんど.{0,4}ない|支持.{0,3}(?:しない|しませ)',
+        'effect': '影響',
         'cause': r'ため|ので|だから|原因|理由|決め手|主に|主な|最大|最も|大き|決め|決ま|決定|左右|後押し|効い|効く|べき|させ|せいで|おかげ',
+        'kita_dora': r'北抜き(?:による|の)?ドラ|抜いた北(?:による|の)?ドラ|北のドラ',
         'alias': {'点数状况': ('点数',), '接近终局': ('終局', 'オーラス'), '手里的宝牌': ('ドラ',), '自己是亲家': ('自分が親', 'あなたが親'), '立直家是亲家': ('リーチ者が親', '親リーチ', '親のリーチ'),
                   '下家立直': ('下家のリーチ', '下家リーチ'), '对面立直': ('対面のリーチ', '対面リーチ'), '上家立直': ('上家のリーチ', '上家リーチ'),
                   '自己拔的北': ('あなたの北抜き', '自分が抜いた北', 'あなたが抜いた北'), '立直家拔的北': ('リーチ者が抜いた北', '下家の北抜き', '上家の北抜き')},
@@ -69,6 +91,22 @@ def tiles(text, lang='zh'):
     for ns, s in LEX[lang]['tile'].findall(text):
         for n in re.findall(f'[1-9{_KANJI}]', ns):
             out.add(str(_KANJI.index(n) + 1 if n in _KANJI else n) + _SUIT[s.lower()])
+    return out
+
+
+def honor_tiles(text, lang='zh', loose=False):
+    """文字里明确提到的字牌。只认说得很明白的写法，宁可漏掉：误拦一句会让 LLM 白白重写（“切中张”“其中对面立直”里都没有“中”这张牌）。
+    loose=True 用来读事实和玩家自己的话：出现过这个字就算见过"""
+    out = set()
+    if loose:
+        for ch in re.findall(r'[东南西北白发發中]|(?<![A-Za-z])(?:East|South|West|North|White|Green|Red)(?![A-Za-z])', text, re.I):
+            if k := _HONOR_MAP.get(ch.lower() if ch.isascii() else ch):
+                out.add(k)
+        return out
+    for m in re.finditer(LEX[lang]['honor'], text, re.I):
+        tok = next((g for g in m.groups() if g), '')
+        if k := _HONOR_MAP.get(tok.lower() if tok.isascii() else tok):
+            out.add(k)
     return out
 
 
@@ -119,7 +157,8 @@ def _match(sign, value, places, known):
 def check_text(text, facts, lang='zh', said=''):
     """返回问题列表，空列表表示通过。said：玩家自己写的话，里面的牌和数字可以复述"""
     lex, round_name = LEX[lang], facts.get('局面', {}).get('局', '')
-    known, seen = {CLEAR}, set()
+    clear_thr = float(facts.get('要素表', {}).get('明显门槛') or CLEAR)
+    known, seen, seen_honor = {CLEAR, clear_thr}, set(), honor_tiles(said, loose=True)
     for code in LEX:                                       # 玩家写牌的习惯不一定跟着界面语言（47s、4-7索）
         seen |= tiles(said, code)
         known |= {n for _, n, _, _ in _numbers(_strip(said, round_name, code))}
@@ -127,12 +166,14 @@ def check_text(text, facts, lang='zh', said=''):
         if isinstance(v, str):
             v = str(v)
             seen |= tiles(v) | tiles(v, lang)
+            if key in _TILE_KEYS:
+                seen_honor |= honor_tiles(v, lang, loose=True)
             if key not in _SKIP:
                 known |= {s * n if s else n for s, n, _, _ in _numbers(_strip(v, round_name, 'zh'))}
         elif key not in _SKIP:
             known.add(v)
     bad = []
-    extra = sorted(tiles(text, lang) - seen)
+    extra = sorted(tiles(text, lang) - seen) + sorted(honor_tiles(text, lang) - seen_honor)
     if extra:
         bad.append(T('提到了这一手里没有出现的牌：{x}', x=join(T(x) for x in extra)))
     plain = _strip(text, round_name, lang)
@@ -147,11 +188,11 @@ def check_text(text, facts, lang='zh', said=''):
             bad.append(T('“{x}”在给出的事实里找不到', x=m[0]))
     bad += [T('用了“{x}”之类没有算过的比例', x=x) for x in ratios]
     bad += [T('不能写“{x}”：这些数值和选择没有这个含义，或者没有算过', x=m[0]) for m in re.finditer(lex['banned'], text, re.I)]
-    bad += _check_factors(plain, facts, lang)
+    bad += _check_factors(plain, facts, lang, clear_thr)
     return list({str(x): x for x in bad}.values())
 
 
-def _check_factors(text, facts, lang):
+def _check_factors(text, facts, lang, clear_thr=CLEAR):
     lex, values, weak = LEX[lang], {}, []
     for x in facts.get('要素表', {}).get('各项', []):
         values.setdefault(str(x['要素']), []).extend([x['影响'], x['只去掉它后的合计']])
@@ -167,9 +208,17 @@ def _check_factors(text, facts, lang):
         if len(x.get('剥离', [])) == 1 and '要素表' not in facts and not x['是否明显']:
             weak.append(str(x['剥离'][0]))
     bad, said = [], {n: lookup(n, lang) for n in values}
+    all_terms = {n: sorted({said[n], *lex['alias'].get(n, ())}, key=len, reverse=True) for n in values}
+    no_kita = lambda s: re.sub(lex['kita_dora'], ' ', s, flags=re.I)
+    any_of = lambda words: '(?:' + '|'.join(map(re.escape, words)) + ')'
     for name, vs in values.items():                    # 紧跟在要素名后面的小数，必须是这个要素的数
-        for m in re.finditer(re.escape(said[name]) + r'[^\d，。；、！？,;!?\n]{0,%d}?[（(]?\s*([+\-−－]?)\s*(\d+\.\d+)' % lex['gap'], text, re.I):
-            if any(o != name and s.lower() in m[0].lower() for o, s in said.items()):
+        src = no_kita(text) if name == '手里的宝牌' else text
+        plain, few = r'[^\d，。；、！？,;!?\n]{0,%d}?', any_of([said[name]])
+        pat = few + plain % lex['gap']
+        if short := lex['alias'].get(name):            # “点数”“宝牌”这样的简称不一定指这个要素：“改了点数之后变成 0.85”说的是合计。直接跟着数字，或者说了“影响”才算
+            pat = f"(?:{pat}|{any_of(sorted(short, key=len, reverse=True))}(?:{plain % 4}{lex['effect']}{plain % 6})?)"
+        for m in re.finditer(pat + r'\s*[（(]?\s*([+\-−－]?)\s*(\d+\.\d+)', src, re.I):
+            if any(o != name and any(w.lower() in m[0].lower() for w in ws) for o, ws in all_terms.items()):
                 continue                                   # 中间隔着别的要素，数字说的是那一项
             sign = {'': 0, '+': 1}.get(m[1], -1)
             if not _match(sign, float(m[2]), len(m[2].partition('.')[2]), vs):
@@ -178,12 +227,14 @@ def _check_factors(text, facts, lang):
     for sentence in re.split(lex['sentence'], text):
         clauses = re.split(lex['clause'], sentence)
         for i, c in enumerate(clauses):
-            after = clauses[i + 1].strip() if i + 1 < len(clauses) else ''
-            near, told = c + ' ' + after, c + (' ' + after if re.match(lex['follow'], after, re.I) else '')     # “点数落后，这是主要原因”也算
+            after = next((x.strip() for x in clauses[i + 1:] if x.strip()), '')      # “, but”会切出空的一段
+            told = c + (' ' + after if re.match(lex['follow'], after, re.I) else '')     # “点数落后，这是主要原因”也算
+            negated = bool(has('neg', c)) or bool(after and has('neg_after', after))     # 下半句只有明确否定影响时才算否定，避免“所以没有防守余地”绕过
             for name in weak:
+                target = no_kita(c) if name == '手里的宝牌' else c                       # 三麻“拔北带来的宝牌”不能误伤弱要素“手里的宝牌”
                 words = (said[name], *lex['alias'].get(name, ()))
-                if any(low(a) in low(c) for a in words) and has('cause', told) and not has('neg', near):
-                    bad.append(T('“{name}”影响不明显（小于 {n}），不能当作原因：{x}', name=T(name), n=CLEAR, x=c.strip()))
+                if any(low(a) in low(target) for a in words) and has('cause', told) and not negated:
+                    bad.append(T('“{name}”影响不明显（小于 {n}），不能当作原因：{x}', name=T(name), n=clear_thr, x=c.strip()))
     return bad
 
 

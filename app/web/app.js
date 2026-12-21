@@ -1,32 +1,22 @@
 import { T, lang, setLang, LANGS } from './i18n.js';
 import { put, stored } from './store.js';
-import { tile, act, say, label, isTile, TILES } from './tiles.js';
+import { tile, act, say, label, isTile } from './tiles.js';
+import { esc, signed, pct, clamp, hex, wait, notice, DEFAULTS, LAYOUT, applyThreshold, apart, contrast } from './util.js';
+import { rowName, coldNote, soloNote, factorOne, factorMulti } from './factors.js';
+import { renderManualCard } from './manual.js';
 
 const $ = id => document.getElementById(id);
 const main = $('main');
-const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const signed = v => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
-const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.round(p * 100) + '%';
 
 // ---------- 设置（存在这台电脑的数据文件夹里，见 store.js） ----------
-const DEFAULTS = {
-  best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
-  dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, premise: true, safe: true, compare: true, cold: true, solo: true, east: true, top: true,
-  color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
-  keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
-};
 const set = { ...DEFAULTS, ...stored('settings') };
 const saveSettings = () => put('settings', set);
 
-const LAYOUT = () => ({ cards: {} });                                        // 使用者拖出来的大小，都按占总体的比例存；没拖过的自动
 let lay = { ...LAYOUT(), ...stored('layout') };
 const saveLayout = () => put('layout', lay);
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const S = { analysis: null, hand: null, pending: null, llm: null, job: null, view: () => {} };
 // 同时用几个 AI 时：第 n 个 AI 用第 n 种颜色，排第一的是主 AI。凡是用颜色区分 AI 的地方都取 --ai0～2 这三个变量，改一处全都跟着变
-const hex = c => /^#[0-9a-f]{6}$/i.test(c);
 function paint() {
   for (const n of [0, 1, 2]) document.documentElement.style.setProperty('--ai' + n, hex(set['color' + n]) ? set['color' + n] : '');
 }
@@ -36,7 +26,6 @@ const multi = () => AIS().length > 1;
 const dot = (n, tip) => `<i class="dot c${n % 3}"${tip ? ` title="${esc(tip)}"` : ''}></i>`;
 const three = () => S.analysis?.players === 3;                                // 正在看的是三人麻将
 const costText = (e, n, players) => (n > 1 ? T('同时用 {n} 个 AI。', { n }) : '') + T('预计：评估每一手的时间约为只用 {base} 的 {a} 倍，攻防难局的要素表约 {b} 倍（在后台继续算，可以先看别的）；内存最多多占约 {m} MB。', { base: players === 3 ? 'Hakugin' : 'Mortal', a: e.decide, b: e.factor, m: e.memory });
-const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function api(path, body) {
   let r;
@@ -47,10 +36,11 @@ async function api(path, body) {
   if (!r.ok) throw Error(j.error || T('出错了'));
   return j;
 }
-const notice = text => `<div class="notice" role="alert">${esc(text).replace(/https?:\/\/[\w./%?=~-]+[\w/]/g, u => `<a href="${u}" target="_blank" rel="noreferrer">${u}</a>`)}</div>`;
 
 // ---------- 首页：导入、选座位 ----------
+let page = 0;                                                              // 每换一页加一
 async function welcome(error) {
+  page++;
   stopPlay();
   S.analysis = S.hand = S.pending = S.pos = null;
   S.view = () => welcome();                                               // 切换语言时重画当前这一页
@@ -142,7 +132,7 @@ function pastList(x, all) {
   el.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
     S.view = () => { main.innerHTML = `<div class="busy" role="status"><i></i>${T('正在打开')}</div>`; };
     S.view();
-    try { review(await api('analyses/' + b.dataset.open)); } catch (e) { welcome(e.message); }
+    arrive(() => api('analyses/' + b.dataset.open));
   });
   el.querySelectorAll('[data-forget]').forEach(b => sure(b, async () => {
     try { pastList(await api(`history/${b.dataset.forget}/delete`, {}), all); } catch (e) { $('msg').innerHTML = notice(e.message); }
@@ -185,6 +175,12 @@ function pickSeat(info, source) {
   main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => runAnalysis(() => api('analyses', { ...S.pending, seat: +b.dataset.seat, remember: set.remember }), info.players));
 }
 
+/** 等到了就打开复盘页。等的时候要是已经去了别处，不能再把人拽过来，只更新主页的列表 */
+async function arrive(start) {
+  const mine = ++page;
+  try { const o = await start(); if (mine === page) review(o); else if ($('past')) api('history').then(x => pastList(x), () => {}); } catch (e) { if (mine === page) welcome(e.message); }
+}
+
 /** 分析要等一会儿：显示做到哪一步；用了几个 AI 或较慢的 AI 时，说一句大概要多久 */
 async function runAnalysis(start, players) {
   stopPlay();
@@ -196,7 +192,8 @@ async function runAnalysis(start, players) {
   S.view = () => { main.innerHTML = `<div class="busy" role="status"><i></i>${slow ? T('正在分析') : T('正在分析，通常十秒左右，慢一些的电脑会更久')}<span class="more" id="progress"></span>${slow ? `<span class="more">${esc(costText(g.estimate, chosen.length, players))}</span>` : ''}</div>`; };
   S.view();
   const timer = setInterval(() => api('progress').then(p => { if ($('progress')) $('progress').textContent = p.text || ''; }, () => {}), 700);
-  try { review(await start()); } catch (e) { welcome(e.message); } finally { clearInterval(timer); }
+  await arrive(start);
+  clearInterval(timer);
 }
 
 // ---------- 复盘页：整局逐步回放 ----------
@@ -215,7 +212,7 @@ const signedPts = v => v > 0 ? '+' + v : v < 0 ? '−' + -v : '±0';
 function review(o, at) {
   stopPlay();
   S.analysis = o;
-  S.rounds = []; S.rd = []; S.details = {}; S.hand = null; S.working = null; S.cmp = {}; S.picking = null;
+  S.rounds = []; S.rd = []; S.details = {}; S.hand = S.pos = null; S.working = null; S.cmp = {}; S.picking = null;
   S.decs = [...o.hands].sort((a, b) => a.round - b.round || a.step - b.step || a.after_reach - b.after_reach);
   sessionStorage.setItem('analysis', o.id);
   $('to-home').hidden = false;
@@ -402,7 +399,7 @@ const keyFor = k => set.keys?.[k] ?? ACTIONS[k][1];
 const keyTag = k => keyFor(k) ? T('（{key}）', { key: keyText(keyFor(k)) }) : '';
 
 addEventListener('keydown', e => {
-  if (!S.analysis || !$('controls') || !$('drawer').hidden || !$('settings').hidden || e.metaKey || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (!S.pos || !$('controls') || !$('drawer').hidden || !$('settings').hidden || e.metaKey || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const code = keyCode(e), k = code && Object.keys(ACTIONS).find(a => keyFor(a) === code);
   if (!k || (/^(Space|Enter)$/.test(code) && e.target.matches?.('button:focus-visible, summary:focus-visible, a:focus-visible'))) return;      // 用 Tab 选中了按钮时，空格和回车是按那个按钮
   e.preventDefault();
@@ -476,7 +473,8 @@ function renderBoard() {
   const shown = r => r === 0 || set.hands || end;                       // 局结束时全部亮开
   const riverTile = (x, last) => tile(x.t, [x.riichi && 'side', x.tsumogiri && 'tsumo', x.called && 'called', last && (end ? 'win' : 'last')].filter(Boolean).join(' '),
     (x.tsumogiri ? T('，摸切') : T('，手切')) + (x.riichi ? T('，立直宣言') : '') + (x.called ? T('，被鸣走') : '') + (last && end ? T('，和了牌') : ''));
-  const lastW = rd.steps[rd.steps.length - 1].what, ronTile = end && rd.end.dealin != null && lastW.type === 'dapai' && lastW.who === rd.end.dealin;
+  const dealW = rd.end.dealinStep != null ? rd.steps[rd.end.dealinStep]?.what : rd.steps[rd.steps.length - 1].what;
+  const ronTile = end && rd.end.dealin != null && dealW?.type === 'dapai' && dealW.who === rd.end.dealin;
   const river = (s, r) => {
     const last = (w.type === 'dapai' && w.who === r) || (ronTile && r === rd.end.dealin) ? s.river.length - 1 : -1;
     return [0, 6, 12].map((a, k) => `<div>${s.river.slice(a, k < 2 ? a + 6 : undefined).map((x, i) => riverTile(x, a + i === last)).join('')}</div>`).join('');
@@ -511,7 +509,7 @@ function renderMine(me, d, next, { won, tail = '' }) {
     const tip = c && [isTile(c.act) ? label(c.act) : sayIn(d, c.act), c.act === d.actual && T('你选的'), ...names.map((x, k) => `${x}${T('：')}${p[k] == null ? '—' : pct(p[k])}${bests[k] === c.act ? T('（首选）') : ''}`)].filter(Boolean).join('\n');
     return `<span class="slot ${cls}" style="--r:${rings.length}"${c ? ` data-tip="${esc(tip)}"` : ''}>
       <span class="pbars ${n > 1 ? '' : 'one'}">${c ? names.map((_, k) => bars[k] ? `<i class="c${k % 3}" style="height:${p[k] >= .005 ? Math.max(4, p[k] * 100) : 0}%"></i>` : '').join('') : ''}</span>
-      <span class="face">${c ? body.replace(/ title="[^"]*"/, '') : body}${rings.map((k, i) => `<i class="ring c${k % 3}" style="--i:${i}"></i>`).join('')}${own ? '<i class="ring own"></i>' : ''}</span></span>`;
+      <span class="face">${c ? body.replace(/ title="[^"]*"/g, '') : body}${rings.map((k, i) => `<i class="ring c${k % 3}" style="--i:${i}"></i>`).join('')}${own ? '<i class="ring own"></i>' : ''}</span></span>`;
   };
   const mark = {};
   if (d) for (const c of d.candidates) if (isTile(c.act) && at(c.act) >= 0) mark[at(c.act)] = c;
@@ -531,8 +529,9 @@ const PAD = 20, GUT = 18, GAP = 8, STATUS = 28;
 function layout() {
   const root = main.querySelector('.replay');
   if (!root || main.hidden) return;
-  const flow = innerWidth < 900, W = root.clientWidth - 2 * PAD, H = flow ? clamp(innerHeight - 76, 440, 700) : root.clientHeight - 2 * 12;
-  root.classList.toggle('flow', flow);
+  const flow = innerWidth < 900;
+  root.classList.toggle('flow', flow);                                                 // 先切换再量：一列时整页很高，照那个高度算，窗口一下子变宽（最大化）时牌桌会超出屏幕
+  const W = root.clientWidth - 2 * PAD, H = flow ? clamp(innerHeight - 76, 440, 700) : root.clientHeight - 2 * 12;
   const low = clamp(H * .05, 33, 46);                                                  // 按钮那一条自动时的高度
   const handOf = c => clamp(!flow && lay.hand ? lay.hand * H : clamp(H * .19, 124, 210), 80, Math.max(90, H - STATUS - c - 3 * GAP - 160));
   const tableOf = c => flow ? Math.min(Math.min(W, 640) * 498 / 528, Math.max(240, innerHeight - 72 - STATUS - handOf(c) - c - 3 * GAP)) : H - STATUS - handOf(c) - c - 3 * GAP;
@@ -831,7 +830,7 @@ function candidateCardMulti(d) {
     <td><div class="multi">${c.by.map((p, k) => `<span class="c${k % 3}" title="${esc(`${names[k]}${T('：')}${p == null ? '—' : pct(p)}`)}"><span class="meter"><i style="width:${(p || 0) * 100}%"></i></span><span class="pct">${p == null ? '—' : pct(p)}</span></span>`).join('')}</div></td>
     ${set.raw ? `<td><span class="raws">${c.raw.map(v => `<span>${raw(v)}</span>`).join('')}</span></td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && d.riichi ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
   return `<div class="card" data-card="cand"><h3>${T('AI 怎么看这几个选择')}</h3>${aiLegend()}<table class="cand many"><thead><tr><th>${T('选择')}</th>
-      <th data-tip="${T('各 AI 的选择倾向：Mortal 由它的评分换算，Miai 是它直接给出的概率。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${three() ? T('各 AI 的原始输出（Hakugin 是 Q 值 ÷ 0.2，Miai 是 logit），只能在同一个 AI、同一手里互相比较。') : T('各 AI 的原始输出（Mortal 是 Q 值，Miai 是 logit），只能在同一个 AI、同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
+      <th data-tip="${T('各 AI 对每个选择的倾向（由各 AI 输出换算为概率）。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('各 AI 的原始输出（如 Q 值或 logit），只能在同一个 AI、同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
       ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && d.riichi ? `<th data-tip="${T('只看现物、筋和字牌枚数的简单估计，不含读牌。')}">${T('危险度')}</th>` : ''}</tr></thead>
     <tbody>${keep.map(row).join('')}</tbody></table>
     ${rest.length ? `<p class="note">${T('另有 {n} 个选择，主 AI 的倾向合计 {p}', { n: rest.length, p: esc(pct(rest.reduce((s, c) => s + c.p, 0))) })}</p>` : ''}${facts(d)}</div>`;
@@ -855,30 +854,12 @@ function facts(d) {
   return `<p class="facts">${out.join(T('；'))}${T('。')}${explained || d.factors ? '' : T('这几项解释不了 AI 的选择，没有找到明确原因。')}</p>`;
 }
 
-// ---------- 要素表 ----------
-const WHAT = {
-  点数状况: () => three() ? T('三家点数如果相同') : T('四家点数如果相同'), 接近终局: () => T('如果还在本场风的第 1 局'), 自己是亲家: () => T('亲家如果是别人'), 立直家是亲家: () => T('立直的那家如果不是亲家'), 手里的宝牌: () => T('手里如果没有宝牌和赤 5'),
-  自己拔的北: () => T('你如果没有拔北'), 立直家拔的北: () => T('立直的那家如果没有拔北'),
-};
-/** 合计那一行的说明 */
-const noiseTip = n => three() ? T('原局面下两边的评分差。同一局面换成等价的牌重跑（比如 1 万和 9 万对调），数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) }) : T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) });
-const what = name => WHAT[name] ? WHAT[name]() : /立直$/.test(name) ? T('{who}如果没有立直', { who: T(name.slice(0, 2)) }) : T('去掉这一项');
-const sideSay = (d, s) => s.length === 1 ? sayIn(d, s[0]) : T('打 {tile}', { tile: s.map(label).join(T('、')) });
-/** 两边的名字 [a, b]。只有别家立直、两边危险度差得多时才说“进攻 / 防守” */
-function sideNames(d, f) {
-  const a = sideSay(d, f.a), b = sideSay(d, f.b);
-  if (!f.attack_defense) return [a, b];
-  const hot = x => T('{side}（进攻）', { side: x }), cool = x => T('{side}（防守）', { side: x });
-  return f.attack === 'b' ? [cool(a), hot(b)] : [hot(a), cool(b)];
-}
-
 // ---------- 自选两个选择做对比 ----------
-// S.cmp[哪一手] = { a, b, f, error, busy }：使用者自选的两个选择和它们的要素表，正数支持 a。没有这一项就是默认的两边
+// S.cmp[哪一手] = { a, b, f, error, busy, safeAsking }：使用者自选的两个选择和它们的要素表，正数支持 a。没有这一项就是默认的两边
 const cmpOf = d => S.cmp[keyOf(d)];
-/** 要素表的两种看法：默认把别家立直当作前提，只比较其余要素（有 f.riichi）；设置里关掉后，立直和别的要素一起比。后端两种都算好了，换着看不用重算 */
-const lens = f => set.premise && f?.given ? { ...f, ...f.given } : f;
+/** 要素表的两种看法：默认把别家立直当作前提，只比较其余要素（有 f.riichi）；设置里关掉后，立直和别的要素一起比。再按 noiseClear 开关套用门槛 */
+const lens = f => applyThreshold(set.premise && f?.given ? { ...f, ...f.given } : f, set.noiseClear);
 const factorsOf = d => lens(cmpOf(d) ? cmpOf(d).f : d.factors);
-const rowName = f => f?.riichi ? T('含立直的局面') : T('局面本身');
 const choices = d => d.candidates.filter(c => c.q != null);                   // 主 AI 认为能做的；按它的倾向排好了
 const waiting = f => !f || f.pending || f.by?.some(x => x.state === 'pending');
 
@@ -911,8 +892,10 @@ async function follow(d) {
   try {
     while (live() && waiting(c.f)) {
       if (c.f) await wait(800);
-      const was = sigOf({ factors: c.f });
-      c.f = await api(`analyses/${id}/hands/${d.round}/${d.event}/compare/${c.a}/${c.b}`);
+      const was = sigOf({ factors: c.f }), prevSafe = c.f?.safe;
+      const next = await api(`analyses/${id}/hands/${d.round}/${d.event}/compare/${c.a}/${c.b}`);
+      if (prevSafe !== undefined && prevSafe !== 'pending' && next.safe === 'pending') next.safe = prevSafe;
+      c.f = next;
       if (live() && S.hand.d && sigOf({ factors: c.f }) !== was) renderDetail();
     }
   } catch (e) { c.error = e.message; if (live() && S.hand.d) renderDetail(); }
@@ -941,10 +924,12 @@ function bindPair(d) {
   if ($('pair-reset')) $('pair-reset').onclick = () => { delete S.cmp[keyOf(d)]; S.picking = null; renderDetail(); };
   if ($('take-apart')) $('take-apart').onclick = () => { const [[b], [a]] = pairNow(d); S.cmp[keyOf(d)] = { a, b }; S.picking = null; renderDetail(); };
   if ($('retry')) $('retry').onclick = async () => {
-    $('retry').disabled = true;
-    try { await api(`analyses/${S.analysis.id}/hands/${d.round}/${d.event}/retry`, {}); } catch (e) { $('retry').insertAdjacentHTML('afterend', notice(e.message)); return; }
+    const again = $('retry'), { id } = S.analysis;
+    again.disabled = true;
+    try { await api(`analyses/${id}/hands/${d.round}/${d.event}/retry`, {}); } catch (e) { again.insertAdjacentHTML('afterend', notice(e.message)); return; }
+    if (S.analysis?.id !== id) return;
     const c = cmpOf(d);
-    if (c) { delete c.f; renderDetail(); }
+    if (c) { delete c.f; delete c.safeAsking; renderDetail(); }
     d.stale = true;
     render();
     pollFactors();
@@ -952,70 +937,30 @@ function bindPair(d) {
   follow(d);
 }
 
-/** 选到了 AI 几乎不考虑的选择：数值没那么可靠，要说出来 */
-function coldNote(d, f) {
-  if (!set.cold || !f.cold?.length) return '';
-  const one = x => T('{ai} 几乎不考虑{side}（倾向不到 1%）', { ai: x.ais.map(k => esc(AIS()[k].short)).join(T('、')), side: sideSay(d, f[x.side]) });
-  return `<p class="cold">${f.cold.map(one).join(T('；'))}${T('。')}${T('这类冷门选择的数值波动更大，也更容易有偏差，只能当参考。')}</p>`;
-}
-/** 平均下来不明显、单独去掉却明显的要素：图上看着没用，悬停的数字却变很多，要说清楚。几个 AI 并排时说的是主 AI */
-function soloNote(f) {
-  const list = set.solo ? f.items.filter(x => x.solo) : [];
-  return list.length ? `<p class="cold">${list.map(x => T('{name}平均下来不明显，但其余不变、只去掉它，合计会从 {a} 变成 {b}', { name: `<b>${esc(T(x.name))}</b>`, a: signed(f.total), b: signed(f.total - x.single) })).join(T('；'))}${T('。')}${T('它起多大作用，要看别的要素在不在。')}</p>` : '';
-}
 /** 自选对比时，把两边的向听、进张、危险度写在图下面：它们没有单独拆成一项 */
 function pairFacts(d, f) {
   const { out } = cmpOf(d) ? differ(d, f.b[0], f.a[0]) : {};
   return out ? `<p class="facts">${out.join(T('；'))}${T('。')}${T('向听和进张没有单独拆成一项，它们的作用都在“{row}”里。', { row: rowName(f) })}</p>` : '';
 }
-/** “下家立直”或“下家和对面的立直” */
-const riichiOf = f => f.riichi.length === 1 ? esc(T(f.riichi[0].name)) : T('{who}的立直', { who: f.riichi.map(x => T(x.name.slice(0, 2))).join(T('和#并列')) });
-/** 立直当作前提时的结论：有立直时这一手本身偏向哪边 → 其他要素往哪边推 → 合起来怎样 */
-function premiseLead(d, f) {
-  const [A, B] = sideNames(d, f), cls = v => Math.abs(v) < f.clear ? 0 : Math.sign(v), side = v => v > 0 ? A : B;
-  const toward = v => !f.attack_defense ? sideSay(d, v > 0 ? f.a : f.b) : (v > 0) === (f.attack === 'a') ? T('进攻') : T('防守');
-  const who = riichiOf(f), top = f.items.filter(x => x.clear), was = cls(f.base), now = cls(f.total);
-  const named = i => ({ x: esc(T(top[i].name)), to: toward(top[i].value) });
-  const own = !was ? T('面对{who}，这一手本身两边很接近。', { who }) : !top.length && was === now ? T('面对{who}，这一手本身就偏向<b>{side}</b>。', { who, side: side(was) }) : T('面对{who}，这一手本身偏向<b>{side}</b>。', { who, side: side(was) });
-  if (!f.items.length) return own + T('没有别的能单独剥离的要素。');
-  const rest = !top.length ? T('其他要素的影响都不明显。')
-    : T('其他要素里影响最大的是<b>{x}</b>（支持{to}）', named(0)) + (top.length > 1 ? T('，其次是{x}（支持{to}）。', named(1)) : f.items.length > 1 ? T('，其余的都不明显。') : T('。'));
-  const sum = !top.length && was === now ? '' : !now ? T('合起来两边很接近。') : was === now ? T('合起来仍然偏向<b>{side}</b>。', { side: side(now) }) : was ? T('合起来变成偏向<b>{side}</b>。', { side: side(now) }) : T('合起来偏向<b>{side}</b>。', { side: side(now) });
-  return own + rest + sum;
-}
-/** 立直本身退成一句背景：没有它时会怎样。几家立直轻重悬殊时，点明主要是哪家 */
-function premiseNote(f) {
-  if (!f.riichi) return '';
-  const [x, y] = [...f.riichi].sort((p, q) => Math.abs(q.single) - Math.abs(p.single)), who = riichiOf(f);
-  const each = f.by && f.by.map((r, k) => r.without == null ? '' : `${esc(AIS()[k].short)} ${signed(r.without)}`).filter(Boolean).join(T('、'));
-  return `<p class="note">${T('如果没有{who}，合计是 {v}。', { who, v: each || signed(f.without) })}${y && Math.abs(x.single) >= Math.max(f.clear, 2 * Math.abs(y.single)) ? T('影响主要来自{who}：只去掉它的立直，合计是 {v}。', { who: T(x.name.slice(0, 2)), v: signed(f.total - x.single) }) : ''}</p>`;
-}
-/** 这张牌的危险：改成立直家的现物再跑，合计会变成多少。只算主 AI。不进要素表，不然它也会几乎总排第一 */
-function safeNote(d, f) {
-  const x = f.safe;
-  if (!set.safe || !x || x === 'pending') return '';
-  const way = f.attack === 'a' ? 1 : -1, was = f.total * way, now = x.total * way, tile = esc(label(x.tile)), who = x.who.map(w => T(w)).join(T('和#并列'));
-  const said = Math.abs(now - was) < f.clear ? T('几乎不变，危险不是这一手的重点。')
-    : now < was ? T('它安全了反而更不想打，说明危险不是原因。')
-    : was >= f.clear ? T('危险让 AI 没那么想打它，但没有改变结论。')
-    : now >= f.clear ? was <= -f.clear ? T('那样就反过来偏向打它：不打它，关键是危险。') : T('那样就明显偏向打它：两边接近，是因为它危险。')
-    : was <= -f.clear && now > -f.clear ? T('那样两边就差不多了：不打它，主要是因为危险。')      // 差距至少缩小了一半
-    : T('还是不偏向打它：不只是危险的问题。');
-  return `<p class="facts">${multi() ? `${dot(0)}${esc(AIS()[0].short)}${T('：')}` : ''}${T('{tile}如果是{who}的现物，合计会从 {a} 变成 {b}。', { tile, who, a: signed(f.total), b: `<b>${signed(x.total)}</b>` })}${said}</p>`;
-}
+
 /** 导入时没算过的（自选的两边、以前的记录）现在去要，到了再补上那一句 */
 async function askSafe(d) {
-  const raw = cmpOf(d) ? cmpOf(d).f : d.factors, id = S.analysis.id, c = cmpOf(d);
-  if (!set.safe || raw?.safe !== 'pending' || raw.asking) return;
-  raw.asking = true;
-  try { raw.safe = (await api(`analyses/${id}/hands/${d.round}/${d.event}/safe${c ? `/${c.a}/${c.b}` : ''}`)).safe; } catch { raw.safe = null; }     // 原因在过程记录里；只是少一句说明
-  if (raw.safe && S.analysis?.id === id && isOpen(d.round, d.event) && S.hand.d === d && $('detail')) renderDetail();
+  const c = cmpOf(d), raw = c ? c.f : d.factors, id = S.analysis.id;
+  if (!set.safe || raw?.safe !== 'pending' || (c ? c.safeAsking : raw.asking)) return;
+  if (c) c.safeAsking = true; else raw.asking = true;
+  let res = null;
+  try { res = (await api(`analyses/${id}/hands/${d.round}/${d.event}/safe${c ? `/${c.a}/${c.b}` : ''}`)).safe; } catch { res = null; }     // 原因在过程记录里；只是少一句说明
+  const target = c ? c.f : d.factors;
+  if (target) target.safe = res;
+  if (c) c.safeAsking = false;
+  if (res && S.analysis?.id === id && isOpen(d.round, d.event) && S.hand.d === d && $('detail')) renderDetail();
 }
-const NOTHING = () => T('这一手没有能单独剥离的要素（没有人立直、点数差别不大、手里没有宝牌……），只看得到两边合起来差多少。');
+
+const factorCtx = () => ({ set, ais: AIS(), multi: multi(), three: three(), dot, sayIn });
 
 /** 攻防难局直接有表；别的手先给一行“比较 ○ 和 ○”，点了才算 */
 function factorCard(d) {
-  const c = cmpOf(d), f = factorsOf(d);
+  const c = cmpOf(d), f = factorsOf(d), ctx = factorCtx();
   if (!f && !c && (!set.compare || choices(d).length < 2)) return '';
   const pending = t => `<p class="pending"><i></i>${t}</p>`, ai = { ai: esc(AIS()[0].name) }, again = `<p><button class="ghost outlined" id="retry">${T('再算一次')}</button></p>`;
   const body = c?.error ? notice(c.error)
@@ -1023,73 +968,9 @@ function factorCard(d) {
     : f.pending ? pending(T('{ai} 的要素表正在计算，这一手已排到最前。', ai))
     : f.gone ? `<p class="note">${T('这一手的要素表当时没有算完，现在又找不到那个 AI（{ai}），所以没有结果。', ai)}</p>`
     : f.failed ? `<p class="note">${T('这一手的要素表没有算成，原因在“查看过程”里。别的手不受影响。')}</p>${again}`
-    : (f.by ? factorMulti(d, f) : factorOne(d, f)) + (f.by?.some(x => x.state === 'failed') ? again : '') + soloNote(f) + coldNote(d, f) + pairFacts(d, f);
+    : (f.by ? factorMulti(d, f, ctx) : factorOne(d, f, ctx)) + (f.by?.some(x => x.state === 'failed') ? again : '') + soloNote(f, set) + coldNote(d, f, ctx) + pairFacts(d, f);
   const share = set.share !== false, seg = f?.by && f.items.length ? `<span class="seg" role="group"><button data-share="1" aria-pressed="${share}">${T('占比')}</button><button data-share="0" aria-pressed="${!share}">${T('数值')}</button></span>` : '';
   return `<div class="card" data-card="factor"><h3>${T('各项要素起了多大作用')}${seg}</h3>${pairRow(d)}${body}</div>`;
-}
-
-const baseTip = f => f.riichi ? T('立直留着，把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目、立直等没有单独拆开的部分。') : T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。');
-function factorOne(d, f) {
-  const scale = 1.04 * Math.max(f.clear * 2, Math.abs(f.base), Math.abs(f.total), ...f.items.map(x => Math.abs(x.value)));
-  const w = v => Math.abs(v) / scale * 50;
-  const [A, B] = sideNames(d, f);
-  const row = (name, v, tip, cls = '', noise = 0) => `<div class="bar-row ${cls}" tabindex="0" data-tip="${esc(tip)}"><span class="name">${esc(name)}</span>
-    <span class="plot" style="--band-w:${w(f.clear)}%"><i class="bar ${v < 0 ? 'neg' : ''}" style="width:${w(v)}%"></i>${noise ? `<i class="err" style="left:${50 + (v - noise) / scale * 50}%;width:${w(noise * 2)}%"></i>` : ''}</span><span class="val">${signed(v)}</span></div>`;
-  const tipOf = x => T('{what}，其余不变：合计从 {a} 变成 {b}。图上的 {v} 是把各种组合都试过后的平均影响。', { what: what(x.name), a: signed(f.total), b: signed(f.total - x.single), v: signed(x.value) }) + (x.clear ? '' : T('小于 0.5，影响不明显。'));
-  const top = f.items.filter(x => x.clear).map(x => esc(T(x.name)));
-  const lead = Math.abs(f.total) < f.clear ? T('两边很接近。') : T('合起来偏向<b>{side}</b>。', { side: f.total > 0 ? A : B });
-  const why = top.length > 1 ? T('影响最大的是<b>{x}</b>，其次是{y}。', { x: top[0], y: top[1] }) : top.length && f.items.length > 1 ? T('影响最大的是<b>{x}</b>，其余的影响都不明显。', { x: top[0] }) : top.length ? T('影响最大的是<b>{x}</b>。', { x: top[0] }) : f.items.length ? T('拆出来的要素影响都不明显。') : NOTHING();
-  return `<p class="lead">${f.riichi ? premiseLead(d, f) : lead + why}</p>${safeNote(d, f)}
-    <div class="bars"><div class="axis"><span></span><span class="ends"><span><i></i>${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })}<i class="pos"></i></span></span><span></span></div>
-    ${row(rowName(f), f.base, baseTip(f))}
-    ${f.items.map(x => row(T(x.name), x.value, tipOf(x), x.clear ? '' : 'faint')).join('')}
-    ${row(T('合计'), f.total, noiseTip(f.noise), 'sum', f.noise)}</div>
-    ${premiseNote(f)}<p class="note">${T('灰带以内（±0.5）影响不明显。各项会互相影响，所以不写成百分比。')}</p>
-    ${set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
-}
-
-/** 几个 AI 并排的要素表。默认比较的两边由主 AI 定，使用者可以换；默认按占比画，因为各 AI 的数值尺度不同 */
-function factorMulti(d, f) {
-  const by = f.by, share = set.share !== false && f.items.length > 0, ok = by.map(x => x.state === 'ready');
-  const [A, B] = sideNames(d, f);
-  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), what(x.name)])];
-  const raw = (x, key) => key ? x.items[key] : x.base;
-  const sum = x => Math.abs(x.base) + Object.values(x.items).reduce((s, v) => s + Math.abs(v), 0) || 1;
-  const show = (x, key) => share ? raw(x, key) / sum(x) : raw(x, key);
-  const fmt = v => share ? (v < 0 ? '−' : '+') + Math.round(Math.abs(v) * 100) + '%' : signed(v);
-  const scale = 1.04 * Math.max(share ? .2 : f.clear * 2, ...by.flatMap((x, k) => !ok[k] ? [] : [...rows.map(([key]) => Math.abs(show(x, key))), ...(share ? [] : [Math.abs(x.total) + x.noise])]));
-  const w = v => Math.abs(v) / scale * 50;
-  const lane = (k, v, faint, noise = 0) => `<span class="lane c${k % 3}"><i class="bar ${v < 0 ? 'neg' : ''} ${faint ? 'faint' : ''}" style="width:${w(v)}%"></i>${noise ? `<i class="err" style="left:${50 + (v - noise) / scale * 50}%;width:${w(noise * 2)}%"></i>` : ''}</span>`;
-  const gone = k => by[k].state === 'pending' ? '…' : '—';
-  const row = ([key, name, tip]) => {
-    const lines = by.map((x, k) => `${x.name}${T('：')}${ok[k] ? fmt(show(x, key)) + (share ? `（${signed(raw(x, key))}）` : '') : gone(k)}`);
-    return `<div class="bar-row many ${by.every((x, k) => !ok[k] || Math.abs(raw(x, key)) < f.clear) ? 'faint' : ''}" tabindex="0" data-tip="${esc(tip + '\n' + lines.join('\n'))}"><span class="name">${esc(name)}</span>
-      <span class="plot many" style="--band-w:${share ? 0 : w(f.clear)}%">${by.map((x, k) => ok[k] ? lane(k, show(x, key), Math.abs(raw(x, key)) < f.clear) : '<span class="lane"></span>').join('')}</span>
-      <span class="vals">${by.map((x, k) => `<span class="${ok[k] && Math.abs(raw(x, key)) < f.clear ? 'faint' : ''}">${ok[k] ? fmt(show(x, key)) : gone(k)}</span>`).join('')}</span></div>`;
-  };
-  const total = share ? '' : `<div class="bar-row many sum" tabindex="0" data-tip="${esc(noiseTip(f.noise))}"><span class="name">${T('合计')}</span>
-      <span class="plot many" style="--band-w:${w(f.clear)}%">${by.map((x, k) => ok[k] ? lane(k, x.total, false, x.noise) : '<span class="lane"></span>').join('')}</span>
-      <span class="vals">${by.map((x, k) => `<span>${ok[k] ? signed(x.total) : gone(k)}</span>`).join('')}</span></div>`;
-  const line = (x, k) => {
-    const name = `${dot(k)}<b>${esc(AIS()[k].short)}</b>`;
-    if (x.state === 'pending') return `<span>${name}<span class="pending"><i></i>${T('还在计算')}</span></span>`;
-    if (x.state === 'gone') return `<span>${name}${T('当时没有算完，现在又找不到这个 AI。')}</span>`;
-    if (x.state === 'failed') return `<span>${name}${T('没有算成，原因在“查看过程”里')}${T('。')}</span>`;
-    if (x.state === 'none') return `<span>${name}${T('剥离要素后，它已经不能做要比较的动作，没有这张表。')}</span>`;
-    const top = Object.entries(x.items).filter(([, v]) => Math.abs(v) >= f.clear).sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
-    const lean = Math.abs(x.total) < f.clear ? T('两边很接近') : T('偏向<b>{side}</b>', { side: x.total > 0 ? A : B });
-    const nth = i => esc(T(top[i][0]));
-    const why = f.riichi ? top.length > 1 ? T('，其他要素里影响最大的是{x}，其次是{y}', { x: nth(0), y: nth(1) }) : top.length ? T('，其他要素里影响最大的是{x}', { x: nth(0) }) : f.items.length ? T('，其他要素的影响都不明显') : ''
-      : top.length > 1 ? T('，影响最大的是{x}，其次是{y}', { x: nth(0), y: nth(1) }) : top.length && Object.keys(x.items).length > 1 ? T('，影响最大的是{x}，其余的影响都不明显', { x: nth(0) }) : top.length ? T('，影响最大的是{x}', { x: nth(0) }) : f.items.length ? T('，拆出来的要素影响都不明显') : '';
-    const other = x.prefers === 'other' ? T('（它首选 {tile}，不在这两边里）', { tile: esc(sayIn(d, x.best)) }) : '';
-    return `<span>${name}${lean}<span class="num quiet">${signed(x.total)}</span>${why}${other}${T('。')}</span>`;
-  };
-  return `<div class="agree">${by.map(line).join('')}</div>${f.items.length ? '' : `<p class="lead">${f.riichi ? T('没有别的能单独剥离的要素。') : NOTHING()}</p>`}${safeNote(d, f)}
-    <div class="bars"><div class="axis"><span></span><span class="ends"><span>‹ ${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })} ›</span></span><span></span></div>
-    ${rows.map(row).join('')}${total}</div>
-    ${premiseNote(f)}
-    <p class="note">${share ? T('占比 = 这一项 ÷ 这个 AI 各项（含“{row}”）绝对值之和。各 AI 的数值尺度不同（Miai、Akochan 的倾向更极端），按占比才好并排比较。淡色表示小于 0.5，影响不明显；各项会互相影响，这些都是把各种组合试过后的平均。', { row: rowName(f) }) : T('数值是两边倾向的对数比，几个 AI 的单位相同：+1 表示两边的倾向相差约 2.7 倍。灰带以内（±0.5）影响不明显。')}</p>
-    ${set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果（主 AI）', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }
 
 // ---------- 检验理由（LLM） ----------
@@ -1116,7 +997,7 @@ function askCard(d) {
   const here = S.job && isOpen(S.job.round, S.job.event), hint = d.actual === d.best ? T('写下理由，或者问“如果……会怎样”') : T('你当时为什么{say}？写下理由，或者问“如果……会怎样”', { say: say(d.actual) });
   const body = !S.llm ? '' : !S.llm.ready
     ? `<p class="lead">${T('写一句当时为什么这么打，看看这个理由在这一手里值多少。要先填自己的 LLM 接口。')}</p><button class="ghost outlined" id="to-settings">${T('设置 LLM 接口')}</button>`
-    : `<form id="ask"><textarea name="text" rows="2" maxlength="500" aria-label="${T('你的理由或问题')}" placeholder="${hint}">${esc(draft[`${d.round},${d.event}`] || '')}</textarea>
+    : `<form id="ask"><textarea name="text" rows="2" maxlength="500" aria-label="${T('你的理由或问题')}" placeholder="${esc(hint)}">${esc(draft[`${d.round},${d.event}`] || '')}</textarea>
         <div class="edit-row"><button class="primary" ${S.job ? 'disabled' : ''}>${T('检验')}</button><button type="button" class="ghost" id="just-explain" ${S.job ? 'disabled' : ''}>${T('直接讲解这一手')}</button>
         <span class="quiet">${S.job && !here ? T('另一手的问题还在回答') : ''}</span></div></form>
       ${here ? `<div class="working" role="status"><i></i><span id="stage">${esc(S.job.stage)}</span><button class="link quiet" id="watch">${T('看它在想什么')}</button><button class="link quiet" id="stop">${T('停止')}</button></div>` : ''}<div id="ask-error"></div>`;
@@ -1142,7 +1023,7 @@ async function ask(d, mode, text) {
   const id = S.analysis.id, fail = m => { if (isOpen(d.round, d.event) && $('ask-error')) $('ask-error').innerHTML = notice(m); };
   let j;
   try {
-    j = S.job = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, given: !!set.premise, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
+    j = S.job = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, given: !!set.premise, noise_clear: !!set.noiseClear, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
     renderDetail();
     while (j.state === 'running') {
       await wait(500);
@@ -1153,58 +1034,18 @@ async function ask(d, mode, text) {
   } catch (e) { S.job = null; if (S.hand?.d && S.analysis?.id === id) renderDetail(); return fail(e.message); }
   S.job = null;
   if (S.analysis?.id !== id) return;
-  if (j.state === 'done' && mode === 'ask') delete draft[`${d.round},${d.event}`];
-  if (j.state === 'done' && isOpen(d.round, d.event) && S.hand.d) S.hand.d.answers = [...S.hand.d.answers, j.answer];
-  if (S.hand?.d) renderDetail();
+  if (j.state === 'done') {
+    if (mode === 'ask') delete draft[`${d.round},${d.event}`];
+    const x = S.details[keyOf(d)];
+    if (x) x.stale = true;                                               // 等的时候可能去看别的手了，翻回来时要重新取，才有这次的回答
+  }
+  if (isOpen(d.round, d.event)) render(); else if (S.hand?.d) renderDetail();
   if (j.state !== 'done') fail(j.error);
 }
 
 // ---------- 手动改条件重跑（高级，默认关闭） ----------
-const pick = (name, xs, show = x => x, chosen) => `<select name="${name}">${xs.map(x => `<option value="${x}"${x === chosen ? ' selected' : ''}>${show(x)}</option>`).join('')}</select>`;
-const swappable = () => three() ? TILES.filter(t => !/^([2-8]m|5mr)$/.test(t)) : TILES;                        // 三人麻将没有 2～8 万
-const flatName = () => three() ? T('三家点数拉平') : T('四家点数拉平');
-// 每种改动：[名称, 参数控件, 从控件取参数, 写成一句话]
-const OPS = {
-  unriichi: [() => T('去掉某家立直'), d => pick('who', d.table.seats.filter((s, i) => i && s.riichi).map(s => s.rel), x => T(x)), v => ({ who: v('who') }), e => T('去掉{who}立直', { who: T(e.who) })],
-  flat_scores: [flatName, () => '', () => ({}), flatName],
-  round_start: [() => T('挪到本场风第 1 局'), () => '', () => ({}), () => T('挪到本场风第 1 局')],
-  scores: [() => T('改各家点数'), d => d.table.startScores.map((s, i) => `<label>${T(d.table.seats[i].rel)} <input type="number" step="100" name="s${i}" value="${s}"></label>`).join(''), v => ({ values: S.hand.d.table.seats.map((_, i) => +v('s' + i)) }), e => T('开局点数改成 {values}', { values: e.values.join(' / ') })],
-  hand: [() => T('换手里一张牌'), d => `${pick('from', [...new Set([...d.table.hand, d.table.drawn].filter(Boolean))], label)} ${T('换成')} ${pick('to', swappable(), label)}`, v => ({ from: v('from'), to: v('to') }), e => T('手里的 {a} 换成 {b}', { a: label(e.from), b: label(e.to) })],
-  river: [() => T('换牌河里一张牌'), d => `${pick('at', d.table.seats.flatMap((s, i) => i ? s.river.map((x, n) => `${s.rel}|${n}|${x.t}`) : []), x => { const [r, n, t] = x.split('|'); return T('{who}第 {n} 张 {tile}', { who: T(r), n: +n + 1, tile: label(t) }); })} ${T('换成')} ${pick('to', swappable(), label)}`, v => ({ who: v('at').split('|')[0], index: +v('at').split('|')[1], to: v('to') }), e => T('{who}牌河第 {n} 张换成 {tile}', { who: T(e.who), n: e.index + 1, tile: label(e.to) })],
-  dora: [() => T('换宝牌指示牌'), () => `${T('指示牌改成')} ${pick('indicator', swappable(), label)}`, v => ({ indicator: v('indicator') }), e => T('宝牌指示牌换成 {tile}', { tile: label(e.indicator) })],
-  kita: [() => T('改拔北的次数'), d => `${pick('who', d.table.seats.map(s => s.rel), x => T(x))} ${pick('count', [0, 1, 2, 3, 4])}`, v => ({ who: v('who'), count: +v('count') }), e => T('{who}拔北改成 {n} 次', { who: T(e.who), n: e.count })],
-};
-
 function manualCard(d) {
-  const box = $('manual'), edits = [], acts = choices(d).map(c => c.act);
-  if (d.after_reach || acts.length < 2) { box.innerHTML = `<h3>${T('改条件重跑')}</h3><p class="note">${T('这一手不支持。')}</p>`; return; }
-  const ops = Object.keys(OPS).filter(k => k === 'unriichi' ? d.table.seats.some((s, i) => i && s.riichi) : k !== 'kita' || three());
-  box.innerHTML = `<h3>${T('改条件重跑')}</h3><p class="lead">${T('改动一部分条件，看 AI 的倾向怎么变。')}</p><form class="edit-form">
-    <div class="edit-row">${T('比较 {a} 和 {b}', { a: pick('a', acts, x => sayIn(d, x), cmpOf(d)?.b || d.actual), b: pick('b', acts, x => sayIn(d, x), cmpOf(d)?.a || (d.actual !== d.best ? d.best : acts.find(x => x !== d.actual))) })}</div>
-    <div class="edit-row">${pick('op', ops, k => OPS[k][0]())}<span class="edit-row" id="args"></span><button type="button" class="ghost" id="add">${T('加入改动')}</button></div>
-    <div id="edits"></div><div><button class="primary" id="go" disabled>${T('重跑')}</button></div></form><div id="result" aria-live="polite"></div>`;
-  const form = box.querySelector('form'), val = n => form.elements[n].value, text = e => OPS[e.op][3](e);
-  const showArgs = () => { $('args').innerHTML = OPS[val('op')][1](d); };
-  const showEdits = () => {
-    $('edits').innerHTML = edits.map((e, i) => `<div class="edit-row">· ${text(e)} <button type="button" class="link quiet" data-del="${i}">${T('删掉')}</button></div>`).join('');
-    $('edits').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { edits.splice(+b.dataset.del, 1); showEdits(); });
-    $('go').disabled = !edits.length;
-  };
-  const report = html => $('result').insertAdjacentHTML('afterbegin', `<div class="result">${html}</div>`);
-  form.elements.op.onchange = showArgs;
-  showArgs();
-  $('add').onclick = () => { edits.push({ op: val('op'), ...OPS[val('op')][2](val) }); showEdits(); };
-  form.onsubmit = async ev => {
-    ev.preventDefault();
-    $('go').disabled = true;
-    const a = val('a'), b = val('b'), name = edits.map(text).join(T('，'));
-    const lean = v => Math.abs(v) < .5 ? T('两边接近') : T('偏向{side}', { side: sayIn(d, v > 0 ? a : b) });
-    try {
-      const r = await api(`analyses/${S.analysis.id}/whatif`, { round: d.round, event: d.event, a: [a], b: [b], cases: [{ name, edits }] }), c = r.cases[0];
-      report(`${esc(name)}${T('：')}${c.error ? esc(c.error) : `${signed(r.base)} → <b>${signed(c.total)}</b>${T('，')}${lean(c.total)}${T('。')}${Math.abs(c.change) < .5 ? T('变化不明显。') : ''}`}`);
-    } catch (e) { report(esc(e.message)); }
-    if ($('go')) $('go').disabled = !edits.length;
-  };
+  renderManualCard($('manual'), d, { three: three(), choices, cmp: cmpOf(d), noiseClear: set.noiseClear, sayIn, api, analysisId: S.analysis.id });
 }
 
 // ---------- 抽屉：过程记录 ----------
@@ -1237,18 +1078,21 @@ async function showTrace() {
       ${Object.entries(x).filter(([k]) => !basic.has(k) && k !== '原因').map(([k, v]) => block(i, k, v, live)).join('')}</div>`;
   };
   let html = '';
+  const id = S.analysis?.id;
+  if (!id) return;
   const draw = async () => {
-    const { trace } = await api(`analyses/${S.analysis.id}/trace`), next = trace.map(step).join('');
+    if (S.analysis?.id !== id) return;
+    const { trace } = await api(`analyses/${id}/trace`), next = trace.map(step).join('');
     if (!$('steps') || next === html) return;
     html = $('steps').innerHTML = next;
     $('steps').querySelectorAll('details').forEach(e => e.ontoggle = () => { (e.open ? opened : closed).add(e.dataset.id); (e.open ? closed : opened).delete(e.dataset.id); html = ''; });
   };
   drawer(T('分析过程'), `<p class="quiet">${T('这份牌谱从导入到现在，程序和 LLM 做过的每一步，包括被拦下的说法。')}</p>
-    <p style="margin:6px 0 12px"><a href="/api/analyses/${S.analysis.id}/trace/export?lang=${lang()}" download>${T('导出为文件')}</a></p><div id="steps"></div>`, true);
+    <p style="margin:6px 0 12px"><a href="/api/analyses/${id}/trace/export?lang=${lang()}" download>${T('导出为文件')}</a></p><div id="steps"></div>`, true);
   try {
     await draw();
     if (S.job) $('steps').lastElementChild?.scrollIntoView();
-    while (S.job && $('steps') && !$('drawer').hidden) { await wait(1000); await draw(); }
+    while (S.job && S.analysis?.id === id && $('steps') && !$('drawer').hidden) { await wait(1000); await draw(); }
   } catch (e) { if ($('steps')) $('steps').insertAdjacentHTML('beforeend', notice(e.message)); }
 }
 
@@ -1261,7 +1105,7 @@ const TABS = {
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
       <h3>${T('打开牌谱时')}</h3>${check('top', T('列出先看哪几手'), T('停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去'))}
-      <h3>${T('要素表')}</h3>${check('premise', T('把别家立直当作前提'), T('有人立直时，先看这一手本身偏向哪边，再比较点数、宝牌、亲家等哪个影响大。关掉后立直也放在一起比，那样它几乎总排第一'))}${check('safe', T('这张牌的危险起了多大作用'), T('把危险的那张改成立直家的现物再算一次，看拦住它的是不是危险'))}
+      <h3>${T('要素表')}</h3>${check('premise', T('把别家立直当作前提'), T('有人立直时，先看这一手本身偏向哪边，再比较点数、宝牌、亲家等哪个影响大。关掉后立直也放在一起比，那样它几乎总排第一'))}${check('safe', T('这张牌的危险起了多大作用'), T('把危险的那张改成立直家的现物再算一次，看拦住它的是不是危险'))}${check('noiseClear', T('高波动局面按 2 倍波动算不明显'), T('花色对调波动超过 0.25 时（如冷门选择或 Miai），把 2 倍波动以内的要素算作不明显，免得把噪声当成原因。关掉后一律用固定的 ±0.5'))}
       <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
       <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('除了 Miai，AI 都把对局当成半庄。分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
@@ -1423,12 +1267,6 @@ function keysPane(el) {
   draw();
 }
 
-// 两种颜色看上去差多少（OKLab 距离 ×100，15 以下正常视力也容易看混），和背景的对比度
-const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
-const lab = c => { const [r, g, b] = rgb(c), [l, m, s] = [.4122 * r + .5363 * g + .0515 * b, .2119 * r + .6807 * g + .1074 * b, .0883 * r + .2817 * g + .63 * b].map(Math.cbrt); return [.2105 * l + .7936 * m - .0041 * s, 1.978 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s]; };
-const apart = (x, y) => { const p = lab(x), q = lab(y); return 100 * Math.hypot(...p.map((v, i) => v - q[i])); };
-const lum = c => { const [r, g, b] = rgb(c); return .2126 * r + .7152 * g + .0722 * b; };
-const contrast = (x, y) => { const [p, q] = [lum(x), lum(y)].sort((a, b) => b - a); return (p + .05) / (q + .05); };
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 /** 手牌上的标记：每一方一行，框和柱子分开选，AI 的颜色也在这里改 */
@@ -1462,6 +1300,7 @@ async function boardPane(el) {
 async function llmPane(el) {
   let c;
   try { c = S.llm = await api('llm'); } catch (e) { el.innerHTML = notice(e.message); return; }
+  if (!el.isConnected) return;                                             // 还没载入就关掉了设置
   const field = (name, label, more, note = '') => `<label class="field"><span>${label}</span><input name="${name}" ${more} spellcheck="false">${note && `<small>${note}</small>`}</label>`;
   el.innerHTML = `<p class="quiet">${T('检验理由和讲解要用，填你自己的。不填也能看失误和要素表。')}</p>
     <form id="llm" autocomplete="off">
@@ -1478,9 +1317,14 @@ async function llmPane(el) {
       <div class="edit-row"><button class="primary">${T('保存')}</button><button type="button" class="ghost" id="llm-test">${T('测试连接')}</button><span class="quiet" id="llm-msg" role="status"></span></div>
       <p class="note">${T('会发给服务商的只有：这一手的局面和数值，以及你写的话，不含昵称。token 费用由服务商向你收取。')} <span id="key-note"></span></p>
     </form>`;
-  const keyNote = () => { const x = S.llm; $('key-note').innerHTML = { sealed: T('key 加密后存在 {file}，只有这台电脑上你的 Windows 账号能解开。', { file: esc(x.file) }), plain: T('key 以明文存在 {file}，不要把这个文件发给别人。', { file: esc(x.file) }), lost: `<b>${T('以前存的 key 解不开（换了电脑或 Windows 账号就会这样），请重新填一次。')}</b>` }[x.key_state] || ''; };
+  const where = $('key-note'), said = $('llm-msg');                         // 保存、测试的途中可能关掉设置，到时候就找不到了
+  const keyNote = () => { const x = S.llm; where.innerHTML = { sealed: T('key 加密后存在 {file}，只有这台电脑上你的 Windows 账号能解开。', { file: esc(x.file) }), plain: T('key 以明文存在 {file}，不要把这个文件发给别人。', { file: esc(x.file) }), lost: `<b>${T('以前存的 key 解不开（换了电脑或 Windows 账号就会这样），请重新填一次。')}</b>` }[x.key_state] || ''; };
   keyNote();
-  const form = $('llm'), msg = (t, bad) => { $('llm-msg').textContent = t; $('llm-msg').classList.toggle('bad', !!bad); };
+  const form = $('llm'), msg = (t, bad) => { said.textContent = t; said.classList.toggle('bad', !!bad); };
+  if (llmDraft) {                                                          // 切语言后恢复尚未保存的表单内容
+    for (const [k, v] of Object.entries(llmDraft)) if (form.elements[k]) form.elements[k].value = v;
+    llmDraft = null;
+  }
   const save = async () => { S.llm = await api('llm', Object.fromEntries(new FormData(form))); form.elements.key.value = ''; form.elements.key.placeholder = S.llm.has_key ? T('已保存，不改就留空') : ''; keyNote(); };
   form.onsubmit = async e => { e.preventDefault(); try { await save(); msg(S.llm.ready ? T('已保存') : T('已保存，但还没填完整')); } catch (x) { msg(x.message, true); } };
   $('llm-test').onclick = async () => { msg(T('正在测试')); try { await save(); const r = await api('llm/test', {}); msg(T('可以用：{model}，{s} 秒，{n} token', { model: r.model, s: r.seconds, n: r.tokens })); } catch (x) { msg(x.message, true); } };
@@ -1505,7 +1349,7 @@ async function renderAis(el, data) {
   const byId = Object.fromEntries(x.entries.map(e => [e.id, e]));
   const row = (e, sel) => {
     const k = sel.indexOf(e.id), usable = e.kind && !e.problem, full = k < 0 && sel.length >= x.max;
-    const info = [e.detail, e.license, `${e.size_mb} MB`, !e.known && T('来源未知，没有校验')].filter(Boolean).map(esc).join(' · ');
+    const info = [e.detail, e.license && T(e.license), `${e.size_mb} MB`, !e.known && T('来源未知，没有校验')].filter(Boolean).map(esc).join(' · ');
     return `<div class="ai-row"><input type="checkbox" data-ai="${e.id}" ${k >= 0 ? 'checked' : ''} ${usable && !full ? '' : 'disabled'} ${full && usable ? `title="${esc(T('最多同时比较 {n} 个 AI', { n: x.max }))}"` : ''} aria-label="${esc(e.name)}">
       <div><b>${k >= 0 ? dot(k) : ''}${esc(e.name)}${e.note ? ` · ${esc(e.note)}` : ''}${k === 0 ? ` <span class="tag">${T('主 AI')}</span>` : ''}</b>
         <small>${info}${e.url ? ` · <a href="${esc(e.url)}" target="_blank" rel="noreferrer">${T('来源')}</a>` : ''}</small><small title="${esc(e.file)}">${esc(e.file.split(/[\\/]/).pop())}</small>${e.about ? `<small>${esc(e.about)}</small>` : ''}${e.problem ? `<small class="bad">${esc(e.problem)}</small>` : ''}${e.need ? needBox(e.need, x) : e.boost && k >= 0 ? boostBox(e.boost, x) : ''}</div>
@@ -1521,13 +1365,14 @@ async function renderAis(el, data) {
     ${slow ? `<p class="hint">${esc(costText(g.estimate, chosen.length, g.players))}${T('不影响使用，只是要多等一会儿。')}</p>` : ''}
     ${g.bots.length ? `<label class="opt"><span>${T('Miai 的顺位设定')}<small>${sanma ? T('终局顺位分不同，Miai 的打法也跟着变。') : T('终局顺位分不同，Miai 的打法也跟着变。B 最常见。')}</small></span><select data-bot>${g.bots.map(b => `<option value="${b.id}" ${b.id === g.bot ? 'selected' : ''}>${b.id}${b.places ? ' ' + b.places.map(placeText).join(' / ') : ''}</option>`).join('')}</select></label>` : ''}</div>`;
   };
-  const now = S.analysis && x.groups.find(g => g.players === S.analysis.players), changed = now && now.selected.length && S.analysis.ais.map(a => a.id).join() !== now.selected.join();
+  const now = S.analysis && x.groups.find(g => g.players === S.analysis.players);
+  const changed = now && now.selected.length && (S.analysis.ais.map(a => a.id).join() !== now.selected.join() || S.analysis.ais.some(a => a.kind === 'miai' && a.bot && a.bot !== now.bot));
   el.innerHTML = `<p class="quiet">${T('勾选要用的 AI，可以同时选几个比较。排第一的是主 AI：它决定哪些手算明显失误、哪些手要拆解，LLM 和改条件重跑也只用它。')}</p>
     ${x.groups.map(group).join('')}
     <div class="edit-row"><button class="ghost outlined" id="ai-folder">${T('打开模型文件夹')}</button><button class="ghost outlined" id="ai-scan">${T('重新扫描')}</button></div>
     <p class="note">${T('把权重文件放进 {dir}（可以建子文件夹），再点“重新扫描”。', { dir: `<code>${esc(x.folder)}</code>` })}</p>
     ${installed(x)}
-    <details><summary>${T('去哪里下载')}</summary><ul class="sources">${x.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.players === 3 ? T('{name}（三人麻将）', { name: s.name }) : s.name)}</a> · ${esc(s.license)}${s.note ? `<br><small>${esc(T(s.note))}</small>` : ''}</li>`).join('')}</ul>
+    <details><summary>${T('去哪里下载')}</summary><ul class="sources">${x.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.players === 3 ? T('{name}（三人麻将）', { name: s.name }) : s.name)}</a> · ${esc(T(s.license))}${s.note ? `<br><small>${esc(T(s.note))}</small>` : ''}</li>`).join('')}</ul>
       <p class="note">${T('权重不随本软件分发，请到原页面下载，并遵守各自的许可。')}${abroad()}</p></details>
     ${changed ? `<p class="edit-row"><button class="primary" id="ai-redo">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
   const save = async body => { try { renderAis(el, await api('ais', body)); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); } };
@@ -1629,7 +1474,15 @@ function nativeTitle() {
 addEventListener('pywebviewready', nativeTitle);
 $('lang').innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}" lang="${k}">${v}</option>`).join('');
 $('lang').value = lang();
-$('lang').onchange = () => { setLang($('lang').value); header(); S.view(); relabel(); if (!$('settings').hidden) openTabs(tab); };
+let llmDraft = null;                                                         // 切语言时保留设置页里未保存的 LLM 表单
+$('lang').onchange = () => {
+  const f = $('llm');
+  if (f && !$('settings').hidden) llmDraft = Object.fromEntries(new FormData(f));
+  setLang($('lang').value);
+  header();
+  if (S.analysis) relabel(); else S.view();
+  if (!$('settings').hidden) openTabs(tab);
+};
 /** 本机程序给的文字（检验的名称、AI 的设定、报错）也要换成新的语言：重新取一遍 */
 async function relabel() {
   const id = S.analysis?.id, d = S.hand?.d;

@@ -438,12 +438,77 @@ class 前几局跟着换座位(unittest.TestCase):
         hora = next(e for e in pre if e['type'] == 'hora')
         self.assertEqual((hora['actor'], hora['target']), (2, 1))
         self.assertEqual(hora['deltas'], [0, -1000, 1000, 0])
-        self.assertEqual(first['oya'], 0)                                     # 局名不动
+        self.assertEqual(first['kyoku'], 1)                                   # 局名不动
+        self.assertEqual(first['oya'], 1)                                     # 亲家跟着人挪，与首摸 actor=1 一致
 
     def test_挪到更早的局时去掉后面的局(self):
         j = {'id': 2, 'ev': [{'type': 'start_game'}, self.sk(2)]}            # 东 3 局挪成东 2 局
         pre = self.g.for_case(self.P, 2, j)
         self.assertEqual([e['kyoku'] for e in pre if e['type'] == 'start_kyoku'], [1])
+
+
+class 一局最后一手(unittest.TestCase):
+    """牌谱停在这里、后面没有自己的动作：实际做了什么要看这一局的结果，不能一律当作和了"""
+    ME, OTHER = 2, 0
+
+    def ended(self, result, last, *legal):
+        import numpy as np
+        q = np.full(47, -np.inf)
+        for n, k in enumerate(legal):          # 写在前面的是 AI 的首选
+            q[k] = -n
+        return service.load().ended({'id': self.ME, 'result': result, 'ev': [{'type': 'start_game'}, last]}, 1, q)
+
+    def test_各种结果(self):
+        cut, draw = {'type': 'dahai', 'actor': self.OTHER, 'pai': '5m'}, {'type': 'tsumo', 'actor': self.ME, 'pai': '5m'}
+        won = lambda *seats: {'type': '和', 'win': [{'seat': s} for s in seats]}
+        for name, got, want in [
+                ('自己荣和', self.ended(won(self.ME), cut, 43, 45), 43),
+                ('自己也荣和（一炮双响）', self.ended(won(1, self.ME), cut, 45, 43), 43),
+                ('自摸', self.ended(won(self.ME), draw, 43, 5), 43),
+                ('能荣和却让别家一个人和了', self.ended(won(1), cut, 43, 45), 45),
+                ('海底牌能荣和却没有和', self.ended({'type': '荒牌流局', 'delta': []}, cut, 43, 45), 45),
+                ('只能碰，别家荣和：看不出喊没喊', self.ended(won(1), cut, 41, 45), None),
+                ('宣告九种九牌', self.ended({'type': '途中流局'}, draw, 44, 5), 44),
+                ('AI 不想流局，自己宣告了', self.ended({'type': '途中流局'}, draw, 5, 44), 44),
+                ('没有结果的牌谱', self.ended(None, cut, 43, 45), 43),
+                ('没有结果的牌谱，AI 不想和', self.ended(None, cut, 45, 43), None)]:
+            with self.subTest(name):
+                self.assertEqual(got, want)
+
+
+class RiichiLM的工作进程(unittest.TestCase):
+    """用假的工作进程：不能互相等死，也不能抛出看不懂的错"""
+    HELLO = "import json, sys\nprint(json.dumps({'device': 'cpu'}), flush=True)\n"
+
+    def run_with(self, code):
+        service.load()
+        import riichilm
+        with tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, 'worker.py')
+            with open(f, 'w', encoding='utf-8') as h:
+                h.write(code)
+            with mock.patch.object(riichilm, 'WORKER', f):
+                e = riichilm.RiichiLM(f, sys.executable, tmp)
+                try:
+                    return e._ask([1]), e._ask([2])
+                finally:
+                    e.close()
+
+    def test_警告很多时不会卡死(self):
+        got = []
+        code = self.HELLO + "for x in sys.stdin:\n    print('警告' * 200000, file=sys.stderr)\n    print(json.dumps({'rows': json.loads(x)['items']}), flush=True)\n"
+        t = threading.Thread(target=lambda: got.append(self.run_with(code)), daemon=True)
+        t.start()
+        t.join(30)
+        self.assertEqual(got, [([1], [2])])
+
+    def test_退出时说出原因(self):
+        import weights
+        for code, name, why in [("import sys\nsys.exit('显存不够')", '启动失败', '显存不够'), (self.HELLO + "sys.stdin.readline()\nsys.exit('显存不够')", '中途退出', '显存不够'),
+                                (self.HELLO + "sys.stdin.readline()\nprint(json.dumps({'rows': []}), flush=True)", '中途退出', '')]:
+            with self.subTest(code), self.assertRaisesRegex(weights.EngineError, name + '.*' + why) as e:
+                self.run_with(code)
+            self.assertNotRegex(service._engine_error(e.exception).args[0].to('en'), '失败|退出')
 
 
 class _Broken:
@@ -1078,6 +1143,125 @@ class 牌谱记录(unittest.TestCase):
         self.assertEqual(ask('POST', '/api/history/clear', {})[1]['items'], [])
         while analyses:
             analyses.popitem()[1].close()
+
+
+class 安全与回归(unittest.TestCase):
+    def test_loadpth_越界校验(self):
+        import numpy as np
+        run = service.engine()
+        import loadpth
+        buf = np.zeros(4, np.float32)
+        self.assertEqual(loadpth.rebuild(buf, 0, (2, 2), (2, 1)).shape, (2, 2))
+        for args in ((0, (10,), (1,)), (-1, (2,), (1,)), (3, (2,), (1,)), (0, (2,), (-1,))):
+            with self.assertRaises(ValueError, msg=args):
+                loadpth.rebuild(buf, *args)
+
+    def test_gamectx_旋转同时旋转亲家(self):
+        service.load()
+        import gamectx
+        pre = [{'type': 'start_kyoku', 'oya': 0, 'tehais': [[], [], [], []], 'scores': [25000] * 4}, {'type': 'tsumo', 'actor': 0, 'pai': '1m'}]
+        rot = gamectx.rotate(pre, 1)
+        self.assertEqual((rot[0]['oya'], rot[1]['actor']), (1, 1))
+
+    def test_三家和了途中流局不记成见逃(self):
+        import numpy as np
+        run = service.engine()
+        q = np.full(46, -np.inf)
+        q[43] = 2.0
+        q[45] = -1.0
+        rd = {'id': 1, 'ev': [{'type': 'start_kyoku'}, {'type': 'dahai', 'actor': 0, 'pai': '1m'}], 'result': {'type': '途中流局', 'why': 5, 'seat': 0}}
+        self.assertEqual(run.ended(rd, 1, q), 43)
+        rd2 = {**rd, 'result': {'type': '途中流局', 'why': 2, 'seat': 0}}
+        self.assertEqual(run.ended(rd2, 1, q), 45)
+
+    def test_red_fallback关闭时不顶替赤5(self):
+        import numpy as np
+        run = service.engine()
+        import mortal_net
+
+        class _Stub:
+            players = 4
+            suit_symmetric = True
+            def logits_final(self, js):
+                row = np.full(46, -np.inf)
+                row[4] = 1.5  # 普通 5m 合法，赤 5m (34) 仍为 -inf
+                return np.array([row for _ in js])
+
+        q_on = mortal_net.scores([{'id': 0, 'ev': []}], _Stub(), red_fallback=True)
+        q_off = mortal_net.scores([{'id': 0, 'ev': []}], _Stub(), red_fallback=False)
+        self.assertTrue(np.isfinite(q_on[0, 0, 34]))
+        self.assertFalse(np.isfinite(q_off[0, 0, 34]))
+
+    def test_历史回看保留Miai东风战标记(self):
+        saved_meta = {
+            'id': 'abcdef123456', 'time': 1.0, 'seat': 0, 'record': read(service.DEMO),
+            'names': ['Miai 2612（顺位设定 B）'],
+            'ais': [{'id': '00c647edef44', 'sha256': '00c647edef44', 'kind': 'miai', 'file': 'x', 'name': 'Miai 2612', 'bot': 'B', 'east': True, 'players': 4}],
+            'decisions': [], 'tables': {}, 'scores': {}, 'safe': [], 'answers': {}, 'trace': [],
+        }
+        a = Analysis(saved_meta['record'], 0, saved=saved_meta)
+        try:
+            self.assertTrue(a.ais[0].get('east'))
+        finally:
+            a.close()
+
+    def test_打开记录时不和别的请求互相等(self):
+        """打开记录要等推理的锁；放掉不用的 AI 时正拿着这把锁。以前两边各拿一把等另一把，整个软件就卡死了"""
+        from app import server
+
+        class Slow:                                       # 和真的一样，打开时要用推理的锁
+            id = 'rec'
+            def __init__(self, *a, **k):
+                with service._lock:
+                    pass
+            pause = resume = close = lambda self: None
+            unload = lambda self: []
+        seen = Slow.__new__(Slow)
+        seen.id = 'seen'
+        with mock.patch.dict(server.analyses, {'seen': seen}, clear=True), mock.patch.object(server, 'Analysis', Slow), \
+                mock.patch.object(server.history, 'load', lambda i: {'record': '', 'seat': 0}), mock.patch.object(server.models, 'trim', lambda x: None):
+            with service._lock:                            # 正在推理
+                opening = threading.Thread(target=server._analysis, args=('rec',), daemon=True)
+                opening.start()
+                time.sleep(.2)
+                others = [threading.Thread(target=f, daemon=True) for f in (lambda: server._analysis('seen'), server._open_now)]
+                for t in others:                           # 这时去看已经打开的那份，不用等
+                    t.start()
+                for t in others:
+                    t.join(3)
+                self.assertFalse(any(t.is_alive() for t in others))
+            opening.join(3)
+            self.assertFalse(opening.is_alive())
+            server.analyses.pop('rec')
+
+            def spare():                                   # 拿着推理的锁放掉 AI，这时另一个请求正在打开记录
+                with service._lock:
+                    again.start()
+                    time.sleep(.2)
+                    server._spare()
+            again, tidy = threading.Thread(target=server._analysis, args=('rec',), daemon=True), threading.Thread(target=spare, daemon=True)
+            tidy.start()
+            tidy.join(3)
+            again.join(3)
+            self.assertFalse(tidy.is_alive() or again.is_alive())
+
+    def test_跨站SecFetchSite和非法ContentLength被拒(self):
+        s = make_server(0)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        port = s.server_address[1]
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+        self.addCleanup(c.close)
+        c.request('GET', '/api/status', headers={'Sec-Fetch-Site': 'cross-site'})
+        self.assertEqual(c.getresponse().status, 403)
+        c.close()
+        for bad_len in ('-1', 'abc'):
+            raw = f'POST /api/inspect HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {bad_len}\r\nConnection: close\r\n\r\n'.encode()
+            with socket.create_connection(('127.0.0.1', port), timeout=10) as sk:
+                sk.sendall(raw)
+                head = sk.recv(256).decode('latin1')
+            self.assertIn(' 400 ', head, bad_len)
 
 
 if __name__ == '__main__':

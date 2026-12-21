@@ -14,8 +14,8 @@ import traceback
 import uuid
 
 from . import check, i18n, llm, models, prompts
-from .i18n import LANGS, T, join, lookup, render
-from .service import CLEAR, UserError, premise
+from .i18n import LANGS, T, join, lookup, render, why
+from .service import CLEAR, UserError, premise, with_threshold
 
 REWRITES = 2                               # 结论最多退回重写几次
 TILE_NAMES = {**{f'{n}{s}': T('{n}' + c, n=str(n)) for s, c in zip('mps', '万饼索') for n in range(1, 10)},
@@ -38,11 +38,6 @@ def say(t, d=None):
     if use and asked and sum(c['act'].startswith('chi') for c in d['candidates']) > 1:
         return T('用{tiles}吃', tiles=join((tile_name(f"{int(asked['t'][0]) + n}{asked['t'][1]}") for n in use), ''))
     return T('打 {tile}', tile=tile_name(t)) if t in TILE_NAMES else tile_name(t)
-
-
-def why(e):
-    """异常里的说明；保留 Msg，显示时才能翻译"""
-    return e.args[0] if e.args else str(e)
 
 
 def _tile_in(x):
@@ -98,10 +93,11 @@ def sides(d):
     return [d['actual']], [other]
 
 
-def build_facts(d, indexed):
+def build_facts(d, indexed, a=None, b=None):
     """交给 LLM 的全部内容（内部写法，发送前再换成对应语言）。不含昵称；indexed 时给牌河编号，供设计改动用"""
     t, f = d['table'], d['factors']
-    a, b = sides(d)
+    if a is None or b is None:
+        a, b = sides(d)
     rank = lambda s: 1 + sum(x['score'] > s['score'] for x in t['seats'])
 
     def river(s):
@@ -144,16 +140,19 @@ def build_facts(d, indexed):
         facts['开局点数'] = dict(zip((s['rel'] for s in t['seats']), t['startScores']))
         facts['开局点数合计'] = sum(t['startScores'])
     elif f:
+        thr = float(f.get('clear') or CLEAR)
         riichi = f.get('riichi') or []
         facts['要素表'] = {**({'说明': T('别家立直是前提，一直保留。各项影响加上“含立直的局面”等于合计'),
-                             '前提': [{'要素': T(x['name']), '只去掉它后的合计': round(f['total'] - x['single'], 2), '是否明显': abs(x['single']) >= CLEAR} for x in riichi],
+                             '前提': [{'要素': T(x['name']), '只去掉它后的合计': round(f['total'] - x['single'], 2), '是否明显': abs(x['single']) >= thr} for x in riichi],
                              **({'立直全部去掉后的合计': round(f['without'], 2)} if len(riichi) > 1 else {})} if riichi else {'说明': T('各项影响加上局面本身等于合计')}),
+                        **({'明显门槛': thr} if thr > CLEAR else {}),
+                        **({'未能单独剥离的要素': [T(x) for x in f['skipped']]} if f.get('skipped') else {}),
                         '含立直的局面' if riichi else '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
                         '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
                                 **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
         x = f.get('safe')
         if x and x != 'pending':
-            facts['危险的作用'] = {'牌': tile_name(x['tile']), '如果是谁的现物': [T(w) for w in x['who']], '合计会变成': round(x['total'], 2), '是否明显': abs(x['total'] - f['total']) >= CLEAR}
+            facts['危险的作用'] = {'牌': tile_name(x['tile']), '如果是谁的现物': [T(w) for w in x['who']], '合计会变成': round(x['total'], 2), '是否明显': abs(x['total'] - f['total']) >= thr}
     return facts
 
 
@@ -172,9 +171,11 @@ def _json(text):
 
 
 def _side_in(x):
-    """读出 A、B 或 不明显；容忍“A（打 7万）”这样的写法"""
+    """读出 A、B 或 不明显；容忍“A（打 7万）”和“A (slightly unclear)”这样的写法"""
     x = str(x or '').strip()
-    return '不明显' if prompts.word(x) == '不明显' else x[0] if re.match(r'[AB](?![A-Za-z])(?!\s*(或|和|/|or|または|か))', x) else ''
+    if re.match(r'[AB](?![A-Za-z])(?!\s*(或|和|/|or|または|か|little|bit))', x):
+        return x[0]
+    return '不明显' if prompts.word(x) == '不明显' else ''
 
 
 _VERDICTS = {'': '', **{_key(lookup(v, c)): v for v in ('支持', '部分支持', '不支持', '看不出来') for c in LANGS}}
@@ -183,7 +184,7 @@ _VERDICTS = {'': '', **{_key(lookup(v, c)): v for v in ('支持', '部分支持'
 class Job:
     """一次提问。在后台线程里跑，界面轮询 view()"""
 
-    def __init__(self, analysis, round_, event, text, mode, a=None, b=None, given=True):
+    def __init__(self, analysis, round_, event, text, mode, a=None, b=None, given=True, noise_clear=False):
         self.id, self.analysis, self.at = uuid.uuid4().hex[:12], analysis, (round_, event)
         self.text, self.mode, self.lang = str(text or '').strip(), mode, i18n.lang()     # 用提问时的界面语言回答
         if mode not in ('ask', 'explain'):
@@ -196,33 +197,42 @@ class Job:
         if not llm.public()['ready']:
             raise UserError(T('还没有设置 LLM 接口。'))
         self.d = analysis.detail(round_, event)
-        if a and b and not self.d['after_reach']:     # 使用者自选了要比较的两边：检验和讲解都跟着它
+        if self.d['after_reach']:
+            raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
+        custom = bool(a and b)
+        if custom:                                    # 使用者自选了要比较的两边：检验和讲解都跟着它
             self.d['factors'] = analysis.compare(round_, event, a, b)
         if self.d['factors'] and self.d['factors'].get('pending'):
             raise UserError(T('这一手的要素表还在计算，算完再提问。'))
         if self.d['factors'] and (self.d['factors'].get('gone') or self.d['factors'].get('failed')):
             self.d['factors'] = None                  # 没有算成；或回看时，当时没算完、那个 AI 也不在了
         if self.d['factors'] and self.d['factors'].get('safe') == 'pending':
-            self.d['factors']['safe'] = analysis.safe(round_, event, *((a, b) if a and b else ()))['safe']
+            self.d['factors']['safe'] = analysis.safe(round_, event, *((a, b) if custom else ()))['safe']
+        self.d['factors'] = with_threshold(self.d['factors'], noise_clear)
         if given:                                     # 和使用者正在看的要素表用同一种看法，讲解里的数字才对得上
             self.d['factors'] = premise(self.d['factors'])
-        if self.d['after_reach']:
-            raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
-        self.a, self.b = sides(self.d)
+        self.a, self.b = ([a], [b]) if custom else sides(self.d)
+        self.clear = float((self.d['factors'] or {}).get('clear') or CLEAR)
+        self.large = round(max(2.0, 4 * self.clear), 1)
         self.ai = models.FAMILY[analysis.ais[0]['kind']]       # 主 AI：重跑用的就是它
         self.state, self.stage, self.answer, self.error = 'running', T('正在想怎么检验'), None, None
         self.calls, self.tokens, self.estimated, self.seconds, self.reruns = 0, 0, False, 0., 0
         self._cancel = threading.Event()
+        self._resp_lock = threading.Lock()
+        self._resp = None
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
         return self.view()
 
     def cancel(self):
-        """立刻放开界面；后台那次请求会在下次收到数据时断开"""
+        """先放开界面，再断开正在读的连接"""
         self._cancel.set()
         if self.state == 'running':
             self.state, self.error = 'cancelled', T('已停止。停止前产生的 token 仍可能计费，以服务商为准。')
+        with self._resp_lock:
+            resp, self._resp = self._resp, None
+        llm.abort_response(resp)
         return self.view()
 
     def view(self):
@@ -252,8 +262,17 @@ class Job:
             raise llm.LLMError(T('这次提问已经用了 {n} token，接近你设的上限 {max}，没有继续。可以在高级设置里调高。', n=self.tokens, max=self.cfg['tokens']))
         with self.analysis.step(title, **{'模型': self.cfg['model'], '发给 LLM 的原文': '\n\n'.join(f'【{m["role"]}】\n{m["content"]}' for m in messages)}) as s:
             def progress(text, thinking):
-                s['LLM 的思考'], s['LLM 返回的原文'] = thinking or T('（到目前为止没有收到思考内容）'), text
-            r = llm.chat(self.cfg, messages, left, progress, self._cancel.is_set)
+                if not self._cancel.is_set():
+                    s['LLM 的思考'], s['LLM 返回的原文'] = thinking or T('（到目前为止没有收到思考内容）'), text
+
+            def on_open(resp):
+                with self._resp_lock:
+                    self._resp = resp
+                if resp is not None and self._cancel.is_set():
+                    llm.abort_response(resp)
+            r = llm.chat(self.cfg, messages, left, progress, self._cancel.is_set, on_open)
+            if self._cancel.is_set():
+                raise llm.Cancelled(T('使用者停止了这次提问'))
             self.calls, self.tokens, self.estimated, self.seconds = self.calls + 1, self.tokens + r['tokens'], self.estimated or r['estimated'], self.seconds + r['seconds']
             s['LLM 的思考'] = r['thinking'] or T('该服务商未提供')
             s['LLM 返回的原文'] = r['text'] or T('（空）')
@@ -303,8 +322,9 @@ class Job:
         question = self._say(T('玩家没有写理由，请讲解这一手：你认为是什么让 AI 在这两边之间这样取舍？类型写“讲解”。') if self.mode == 'explain' else T('玩家说：{text}', text=self.text))
         earlier = [{'问': x['question'], '结论': x['text']} for x in self.analysis.answers.get(self.at, [])[-2:] if x['question']]
         before = f'{self._say(T("之前在这一手问过："))}\n{self._dump(earlier)}\n\n' if earlier else ''
-        messages = [self._system(prompts.plan(self.lang, self.d['players'], MAX=str(limit), AI=self.ai)),
-                    {'role': 'user', 'content': f'{self._say(T("局面："))}\n{self._dump(build_facts(self.d, True))}\n\n{before}{question}'}]
+        fmt = lambda v: f'{v:g}'
+        messages = [self._system(prompts.plan(self.lang, self.d['players'], MAX=str(limit), AI=self.ai, CLEAR=fmt(self.clear), LARGE=fmt(self.large))),
+                    {'role': 'user', 'content': f'{self._say(T("局面："))}\n{self._dump(build_facts(self.d, True, self.a, self.b))}\n\n{before}{question}'}]
         for again in range(2):
             text = self._chat(T('LLM 重写检验（上一次格式不对）') if again else T('LLM 提出检验并写下预测（还没看到任何重跑数值）'), messages)
             try:
@@ -344,8 +364,8 @@ class Job:
                 out.append({**row, 'error': c['error']})
                 continue
             change = c['change']
-            way = '不明显' if abs(change) < CLEAR else 'A' if change > 0 else 'B'
-            size = '小' if abs(change) < CLEAR else '中' if abs(change) < 2 else '大'
+            way = '不明显' if abs(change) < self.clear else 'A' if change > 0 else 'B'
+            size = '小' if abs(change) < self.clear else '中' if abs(change) < self.large else '大'
             relation = None if not t['expect'] else '影响不明显' if way == '不明显' else '符合' if way == t['expect'] else '相反'
             hit = way == t['guess']['方向'] and (way == '不明显' or size == t['guess']['大小'])
             out.append({**row, 'base': r['base'], 'total': c['total'], 'change': change, 'clear': way != '不明显', 'relation': relation,
@@ -371,7 +391,7 @@ class Job:
 
     # ---------- 第三步：写结论 ----------
     def _write(self, plan, results):
-        facts = build_facts(self.d, False)
+        facts = build_facts(self.d, False, self.a, self.b)
         good = [r for r in results if 'error' not in r]
         facts['检验结果'] = [{'改动': r['name'], **({'剥离': [T(x) for x in r['strip']]} if r['strip'] else {}), '改动前合计': round(r['base'], 2), '改动后合计': round(r['total'], 2),
                           '变化': round(r['change'], 2), '是否明显': r['clear'], **({'对理由': T(r['relation'])} if r['relation'] else {}),
@@ -389,7 +409,9 @@ class Job:
             + (focus['危险'] if '危险的作用' in facts else '') + (focus['其余不明显'] if table.get('前提') and not any(x['是否明显'] or '注意' in x for x in table['各项']) else '')
         self.stage = T('正在写结论')
         ask = T('玩家说：{text}', text=self.text) if self.text else T('玩家想听这一手的讲解。')
-        rules = prompts.fill(prompts.WRITE[self.lang], AI=self.ai, VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
+        fmt = lambda v: f'{v:g}'
+        rules = prompts.fill(prompts.WRITE[self.lang], AI=self.ai, CLEAR=fmt(self.clear), LARGE=fmt(self.large),
+                             VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
         messages = [self._system(rules + more + (prompts.SANMA[self.lang] if self.d['players'] == 3 else '')),
                     {'role': 'user', 'content': f'{self._say(ask)}\n\n{self._say(T("事实："))}\n{self._dump(facts)}'}]
         known = {_key(render(x, c)) for x in names for c in LANGS}
@@ -464,12 +486,12 @@ jobs = {}
 _start = threading.Lock()
 
 
-def ask(analysis, round_, event, text, mode, a=None, b=None, given=True):
+def ask(analysis, round_, event, text, mode, a=None, b=None, given=True, noise_clear=False):
     with _start:                           # 同时只处理一个问题，避免误点重复花 token
         if any(j.state == 'running' for j in jobs.values()):
             raise UserError(T('上一个问题还没答完，请等它结束或先停止。'))
         jobs.clear()
-        job = Job(analysis, round_, event, text, mode, a, b, given)
+        job = Job(analysis, round_, event, text, mode, a, b, given, noise_clear)
         jobs[job.id] = job
         return job.start()
 

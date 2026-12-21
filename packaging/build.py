@@ -12,10 +12,13 @@
 """
 import argparse
 import ctypes
+import getpass
 import hashlib
+import io
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -244,7 +247,48 @@ def imports(path):
     return out
 
 
-def check():
+def _leak_patterns():
+    """本机路径、用户名、主机名（UTF-8 与 UTF-16-LE，不区分大小写）"""
+    user, host = getpass.getuser(), socket.gethostname()
+    words = {user, host, host.split('-')[-1], str(Path.home()), Path.home().as_posix(), str(ROOT), ROOT.as_posix()}
+    return [(w, w.lower().encode(enc)) for w in sorted(words) if w and len(w) >= 3 for enc in ('utf-8', 'utf-16-le')]
+
+
+def _scan_bytes(name, data, pats, hits, depth=0):
+    low = data.lower()
+    for w, b in pats:
+        if b in low:
+            hits.append((name, w))
+    if depth < 2 and data[:4] == b'PK\3\4':
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for i in z.infolist():
+                    if not i.is_dir():
+                        _scan_bytes(f'{name}!{i.filename}', z.read(i), pats, hits, depth + 1)
+        except zipfile.BadZipFile:
+            pass
+
+
+def check_leaks(paths, allow_local=False):
+    pats, hits = _leak_patterns(), []
+    for p in paths:
+        p = Path(p)
+        if p.is_file():
+            _scan_bytes(p.name, p.read_bytes(), pats, hits)
+        elif p.is_dir():
+            for f in sorted(p.rglob('*')):
+                if f.is_file() and f.suffix.lower() in ('.exe', '.dll', '.pyd', '.pyc', '.zip', '.json', '.md', '.txt', '.py', '.js', '.mjs'):
+                    _scan_bytes(str(f.relative_to(p)), f.read_bytes(), pats, hits)
+    if hits:
+        detail = '、'.join(f'{n}({w})' for n, w in hits[:8])
+        msg = f'{len(hits)} 处文件包含本机路径/用户名/主机名：{detail}。去掉的办法见 docs/技术说明.md 的“打包”'
+        if allow_local:
+            say('注意：' + msg)
+        else:
+            raise SystemExit('中止打包：' + msg)
+
+
+def check(allow_local=False):
     """每个库的依赖，要么程序文件夹里有，要么是 Windows 自带的"""
     say('核对依赖')
     files = [f for f in APP.rglob('*') if f.suffix.lower() in ('.exe', '.dll', '.pyd')]
@@ -263,12 +307,9 @@ def check():
     for p in APP.rglob('*'):
         if p.suffix in ('.pth', '.pt', '.safetensors') or p.name == 'llm.json' or 'private' in p.relative_to(APP).parts:
             raise SystemExit(f'不该放进安装包：{p}')
-    here = [x.lower().encode() for p in (Path.home(), ROOT) for x in (str(p), p.as_posix())]
-    mine = [str(f.relative_to(APP)) for f in APP.rglob('*') if f.suffix in ('.exe', '.dll', '.pyd', '.pyc') and any(x in f.read_bytes().lower() for x in here)]
-    if mine:                                                                # 自己用没关系，要公开给别人就得处理
-        say(f'注意：{len(mine)} 个文件里写着这台电脑的文件夹路径（可能含用户名）：{"、".join(mine[:5])}。去掉的办法见 docs/技术说明.md 的“打包”')
+    check_leaks([APP], allow_local=allow_local)
     total = sum(f.stat().st_size for f in APP.rglob('*') if f.is_file())
-    say(f'{len(files)} 个库依赖齐全；程序文件夹 {total / 2**20:.0f} MB')
+    say(f'{len(files)} 个库依赖齐全；程序文件夹 {total / 2**20:.0f} MB；本机信息检查 0 处')
 
 
 def wizard_images(folder):
@@ -284,7 +325,7 @@ def wizard_images(folder):
         (folder / f'wizard-{scale}.png').write_bytes(make_icon.png(img))
 
 
-def installer():
+def installer(allow_local=False):
     say('安装包')
     wizard_images(BUILD / 'wizard')
     inno = CACHE / 'inno'
@@ -293,25 +334,30 @@ def installer():
     DIST.mkdir(exist_ok=True)
     run(inno / 'ISCC.exe', '/Q', f'/DVersion={VERSION}', f'/DSource={APP}', f'/DWizard={BUILD / "wizard"}', f'/O{DIST}', HERE / 'installer.iss')
     f = DIST / f'WhyDiscard-{VERSION}-setup.exe'
-    (DIST / (f.name + '.sha256')).write_text(f'{sha256(f)}  {f.name}\n', encoding='utf-8')
+    sha_file = DIST / (f.name + '.sha256')
+    sha_file.write_text(f'{sha256(f)}  {f.name}\n', encoding='utf-8')
     text = (HERE / 'RELEASE_NOTES.md').read_text(encoding='utf-8')               # 发布页的说明，中英日三语，填好校验值
     for k, v in {'version': VERSION, 'file': f.name, 'size': f'{f.stat().st_size / 2**20:.0f}', 'sha256': sha256(f)}.items():
         text = text.replace('{' + k + '}', v)
-    (DIST / f'release-notes-{VERSION}.md').write_text(text, encoding='utf-8')
+    notes_file = DIST / f'release-notes-{VERSION}.md'
+    notes_file.write_text(text, encoding='utf-8')
+    check_leaks([f, sha_file, notes_file], allow_local=allow_local)
     say(f'{f}  {f.stat().st_size / 2**20:.1f} MB  SHA-256 {sha256(f)}')
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--no-installer', action='store_true', help='只做程序文件夹')
+    ap.add_argument('--allow-local-paths', action='store_true', help='仅自用：允许产物里带本机路径（公开包不要加）')
     args = ap.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     if APP.exists():
         shutil.rmtree(APP)
-    for step in (python, program, launcher, compile_all, check):
+    for step in (python, program, launcher, compile_all):
         step()
+    check(allow_local=args.allow_local_paths)
     if not args.no_installer:
-        installer()
+        installer(allow_local=args.allow_local_paths)
 
 
 if __name__ == '__main__':

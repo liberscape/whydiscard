@@ -7,6 +7,7 @@ const fs = require('fs'),
   { load } = require('./lib/majsoul'),
   { toMjai } = require('./lib/mjai'),
   X = require('./lib/edits'),
+  { buildCombos } = require('./lib/common'),
   { render } = require('./lib/render'),
   { table } = require('./lib/table'),
   { replay } = require('./lib/replay'),
@@ -84,18 +85,9 @@ else if (cmd == 'prep') {
     const out = [];
     for (const q of req) {
       const [v, l] = at(q),
-        { F, strip } = E.factors(v, l);
-      const all = [];
-      let bad = false;
-      for (let s = 0; s < 1 << F.length; s++) {
-        const j = strip(F.filter((_, t) => (s >> t) & 1));
-        if (!j) {
-          bad = true;
-          break;
-        }
-        all.push(j);
-      }
-      out.push({ ...q, F, all: bad ? null : all });
+        { F, strip } = E.factors(v, l),
+        built = buildCombos(F, strip);
+      out.push({ ...q, F: built.F, all: built.all, ...(built.skipped.length ? { skipped: built.skipped } : {}) });
     }
     wr(c, out);
   } else if (cmd == 'table')
