@@ -188,6 +188,18 @@ def table(v, sd, F):
     }
 
 
+def given(combos, F):
+    """把别家的立直当作前提：只用立直还在的那些组合，重新算其余要素的影响。
+    有人立直才谈得上攻防，去掉它等于换了一道题，和别的要素放在一起比，它几乎总排第一，还会冲淡别的要素。
+    combos 是 table() 留下的，所以不用重跑。各项加上 base 仍等于合计；without 是其余不变、去掉全部立直后的合计。没人立直时返回 None"""
+    R = [i for i, f in enumerate(F) if f.endswith('立直')]
+    rest = [i for i in range(len(F)) if i not in R]
+    if not R:
+        return None
+    v = [combos[sum(1 << i for t, i in enumerate(rest) if b >> t & 1)] for b in range(1 << len(rest))]
+    return {'base': v[-1], 'shapley': dict(zip((F[i] for i in rest), shapley(v, len(rest)))), 'without': combos[sum(1 << i for i in R)]}
+
+
 def factor_table(q, Q):
     """一手、一个 AI 的要素表。Q 是 scores(q['all'], ai)"""
     m, sd = gaps(Q, [(q['a'], q['b'])] * len(q['all']))
@@ -231,6 +243,15 @@ def decompose(prep_file, pos, tmp, ais=None):
             q['by'] = T
         out.append(q)
     return out
+
+
+def safer(prep_file, pos, tmp):
+    """pos：[{round, event, tile, keep}]。每一手给出“tile 如果是立直家的现物”的几种局面 all，和原来还不是现物的是哪几家 who。
+    做不到（已经是现物、牌河没有能换的牌、改完不合法）时 all 是空的"""
+    f1, f2 = os.path.join(tmp, 'safe-in.json'), os.path.join(tmp, 'safe-out.json')
+    dump(f1, pos)
+    node('safe', prep_file, f1, f2)
+    return loadj(f2)
 
 
 def whatif(prep_file, req, tmp, ai=None, context=None):

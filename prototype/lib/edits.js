@@ -220,4 +220,29 @@ function apply(v, l, edits) {
   }
   return j;
 }
-module.exports = { factors, apply, danger, REL };
+// 如果 tile 是每个立直家的现物：在还没现物的立直家牌河里换掉一张。换哪一张会带来一点波动，所以给出几种换法，由调用方取平均。
+// keep：另一边的牌。它们和同筋的牌不能换掉，否则另一边的安全程度也跟着变，就看不出是哪件事的作用了
+function safer(v, l, tile, keep, most = 3) {
+  const t = C.idx(IN(tile)),
+    kept = keep.filter(tileOk).map(x => C.idx(IN(x))),
+    s = C.seatPlayer(C.Seat, v, l),
+    who = C.riichiSeats(v, l)
+      .map(x => x[0])
+      .filter(k => !s.gen[k].has(t));
+  const near = x => kept.some(y => x == y || (x < 27 && y < 27 && ((x / 9) | 0) == ((y / 9) | 0) && Math.abs(x - y) == 3));
+  const slots = who.map(k => v.flatMap((m, i) => (m.dapai && m.dapai.l == k && !/\*/.test(m.dapai.p) && !C.called(v, i) && !near(C.idx(m.dapai.p)) ? [i] : [])));
+  const all = [];
+  if (who.length && slots.every(o => o.length)) {
+    const seen = new Set();
+    for (let n = 0; n < most; n++) {
+      const at = slots.map(o => o[Math.floor((n * o.length) / most)]);
+      if (seen.has(at.join())) continue;
+      seen.add(at.join());
+      const m = C.clone(v);
+      for (const i of at) m[i].dapai.p = C.tile(t) + m[i].dapai.p.slice(2);
+      if (!C.ok(m, l)) all.push(toMjai(m, l));
+    }
+  }
+  return { who: who.map(k => REL[(k - l + 4) % 4]), all };
+}
+module.exports = { factors, apply, danger, safer, REL };

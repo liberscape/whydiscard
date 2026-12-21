@@ -172,6 +172,8 @@ GET = [
     (r'/api/analyses/(\w+)', lambda i: _analysis(i).overview()),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)', lambda i, r, e: _analysis(i).detail(int(r), int(e))),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/compare/(\w+)/(\w+)', lambda i, r, e, a, b: _analysis(i).compare(int(r), int(e), a, b)),
+    (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/safe', lambda i, r, e: _analysis(i).safe(int(r), int(e))),
+    (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/safe/(\w+)/(\w+)', lambda i, r, e, a, b: _analysis(i).safe(int(r), int(e), a, b)),
     (r'/api/analyses/(\w+)/trace', lambda i: {'trace': _trace(i)}),
     (r'/api/analyses/(\w+)/rounds/(\d+)', lambda i, r: _analysis(i).replay(int(r))),
     (r'/api/analyses/(\w+)/factors', lambda i: _analysis(i).factor_status()),
@@ -189,7 +191,7 @@ POST = [
     (r'/api/analyses', lambda q: _add(_new(_demo() if q.get('demo') else str(q.get('text', '')), q.get('seat'), q.get('remember')))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
-    (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'))),
+    (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'), q.get('given') is not False)),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/retry', lambda q, i, r, e: _analysis(i).retry(int(r), int(e))),
     (r'/api/analyses/(\w+)/redo', lambda q, i: _redo(i, q.get('remember'))),
     (r'/api/jobs/(\w+)/cancel', lambda q, j: explain.job(j).cancel()),

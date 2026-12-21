@@ -18,7 +18,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif; }
 :lang(ja) body { font-family: "Yu Gothic UI", "Hiragino Sans", Meiryo, system-ui, sans-serif; }
-:lang(en) { --name-w: 156px; --name-s: 118px; --tests-w: 11em; }
+:lang(en) { --name-w: 156px; --name-s: 126px; --tests-w: 11em; }
 :lang(ja) { --name-w: 112px; --name-s: 96px; --tests-w: 9em; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
@@ -283,6 +283,7 @@ table.cand { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 .pct { display: inline-block; min-width: 2.6em; }
 .meter i { display: block; height: 100%; background: var(--c, var(--accent)); border-radius: 4px; }
 .facts { margin-top: 10px; color: var(--ink-2); }
+.facts + .bars { margin-top: 12px; }
 
 /* 自选两个选择做对比：按钮里是牌，点开在下面列出全部选择 */
 .pair { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 10px; color: var(--ink-2); }
@@ -482,7 +483,7 @@ pre { margin: 6px 0 0; background: var(--bg); border-radius: 8px; padding: 10px;
 .bar-row .vals .faint { color: var(--ink-3); }
 .agree { margin: 4px 0 8px; display: grid; gap: 2px; font-size: 13px; color: var(--ink-2); }
 .agree > span { display: block; }
-.agree .dot { margin-right: 6px; }
+.agree .dot, .facts .dot { margin-right: 6px; }
 .agree b { margin-right: 6px; }
 .agree .num { margin-left: 5px; }
 .agree .pending { display: inline-flex; margin-left: 4px; }

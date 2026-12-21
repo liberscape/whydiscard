@@ -6,7 +6,7 @@ import os, sys, tempfile
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, H)
-from run import analyze, whatif
+from run import analyze, given, whatif
 
 OWN = os.path.join(os.path.dirname(H), 'private', 'sample', 'golden_private.py')
 bad = 0
@@ -47,6 +47,10 @@ with tempfile.TemporaryDirectory() as t:  # 2026-12-19 定的基准
         ck(f'示例 {k} 合计', T[k]['total'], v)
     for k, v in {'下家立直': -4.88, '对面立直': -5.157, '点数状况': 1.082, '接近终局': 0.138, '手里的宝牌': 0.223}.items():
         ck('示例 (6, 67) ' + k, T[6, 67]['shapley'][k], v)
+    q = T[7, 20]  # 立直当作前提：点数的影响比放在一起比时大，把守变成攻
+    g = given(q['combos'], q['F'])
+    for k, got, v in (('含立直的局面', g['base'], -2.325), ('点数状况', g['shapley']['点数状况'], 3.363), ('没有立直', g['without'], 7.483), ('放在一起比的点数状况', q['shapley']['点数状况'], 1.752)):
+        ck('示例 (7, 20) 立直前提 ' + k, got, v)
 if os.path.exists(OWN):
     import runpy
 

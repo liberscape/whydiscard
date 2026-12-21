@@ -66,8 +66,8 @@ class 流程(Base):
         self.a.answers.clear()
         self.a.trace.clear()
 
-    def ask(self, text='点数落后，应该进攻', mode='ask', at=None):
-        j = explain.ask(self.a, *(at or self.at), text, mode)
+    def ask(self, text='点数落后，应该进攻', mode='ask', at=None, given=True):
+        j = explain.ask(self.a, *(at or self.at), text, mode, given=given)
         job = explain.job(j['id'])
         for _ in range(600):
             if job.state != 'running':
@@ -80,11 +80,11 @@ class 流程(Base):
             self.skipTest('没有私有样本')
 
     def test_理由不成立的例子(self):
-        """理由是“点数落后，应该进攻” → 不成立，关键是两家立直"""
+        """理由是“点数落后，应该进攻” → 不成立，关键是两家立直（立直和别的要素放在一起比的看法）"""
         self.need_sample()
         s = self.fake({'text': '```json\n' + plan((strip('点数状况'), 'B'), (strip('接近终局'), 'B')) + '\n```', 'thinking': '先拆名次'},
                       say('这个理由在这一手里不成立。点数状况和接近终局影响不明显，关键是对面立直（−5.57）和上家立直（−3.54）。', '不支持', ['对面立直', '上家立直']))
-        job = self.ask()
+        job = self.ask(given=False)
         a = job.answer
         self.assertEqual((job.state, a['verdict'], a['by'], a['blocked'], a['calls'], a['tokens']), ('done', '不支持', 'LLM', 0, 2, 200))
         self.assertEqual([t['relation'] for t in a['tests']], ['影响不明显', '影响不明显'])
@@ -94,6 +94,23 @@ class 流程(Base):
             self.assertNotIn(hidden, first)
         self.assertIn('-5.57', s.requests[1]['body']['messages'][1]['content'])
         self.assertEqual(self.a.detail(*self.at)['answers'], [a])
+
+    def test_立直当作前提时_LLM_拿到的就是界面上的数(self):
+        g = self.F['given']
+        s = self.fake(plan((strip(self.names[0]), 'B')), *[say('看不出来。', '看不出来')] * 3)
+        self.assertEqual(self.ask('', 'explain').state, 'done')
+        first, last = (r['body']['messages'] for r in s.requests[:2])
+        self.assertNotIn('要素表', first[1]['content'])                                  # 写预测时仍然看不到数值
+        facts = json.loads(last[1]['content'].split('事实：\n')[1])['要素表']
+        self.assertEqual({x['要素']: x['影响'] for x in facts['各项']}, {x['name']: round(x['value'], 2) for x in g['items']})
+        self.assertEqual((facts['含立直的局面'], facts['合计']), (round(g['base'], 2), round(self.F['total'], 2)))
+        self.assertEqual([(x['要素'], x['只去掉它后的合计']) for x in facts['前提']], [(x['name'], round(self.F['total'] - x['single'], 2)) for x in g['riichi']])
+        self.assertNotIn('局面本身', facts)
+        x, said = self.F.get('safe'), json.loads(last[1]['content'].split('事实：\n')[1]).get('危险的作用')
+        self.assertEqual(said and said['合计会变成'], x and round(x['total'], 2))                # “这张牌如果是现物”也和界面上的一样
+        self.assertEqual('危险的作用' in last[0]['content'], bool(x))
+        self.assertIn('别家立直是这一手的前提', last[0]['content'])
+        self.assertEqual('立直以外没有影响明显的要素' in last[0]['content'], not any(x['clear'] or x.get('solo') for x in g['items']))
 
     def test_编造的数字会被拦下重写(self):
         s = self.fake(plan((strip(self.names[0]), 'B')), say('这样打的放铳率高了 23.4%。', '支持'), say('评分差变化很大。', '支持' if self.sample else ''), say('还是 99.9。'))
@@ -359,6 +376,20 @@ class 结论检查(unittest.TestCase):
         self.assertEqual(check.check_text(t, f), [])
         self.assertIn('不明显', '；'.join(check.check_text('所以点数状况起了作用。', self.facts)))
         self.assertIn('点数状况', check.clear_names(f))
+
+    def test_立直当作前提时(self):
+        t = {**self.facts['要素表'], '前提': [{'要素': '对面立直', '只去掉它后的合计': 1.47, '是否明显': True}, {'要素': '上家立直', '只去掉它后的合计': -1.9, '是否明显': False}],
+             '各项': [x for x in self.facts['要素表']['各项'] if '立直' not in x['要素']]}
+        f = {**self.facts, '要素表': t}
+        self.assertEqual(check.clear_names(f), ['对面立直'])
+        self.assertEqual(check.check_text('只去掉对面立直，合计会变成 +1.47。点数状况影响不明显。', f), [])
+        self.assertIn('对不上', '；'.join(check.check_text('对面立直 −2.11，影响最大。', f)))
+        self.assertIn('不明显', '；'.join(check.check_text('关键是上家立直。', f)))
+        f['危险的作用'] = {'牌': '7万', '如果是谁的现物': ['对面'], '合计会变成': 2.86, '是否明显': True}
+        self.assertEqual([str(x) for x in check.clear_names(f)], ['对面立直', '7万的危险'])
+        self.assertEqual(check.check_text('7万如果是对面的现物，合计会变成 +2.86，关键是它的危险。', f), [])
+        f['危险的作用']['是否明显'] = False
+        self.assertEqual(check.clear_names(f), ['对面立直'])
 
     def test_结论由重跑结果决定(self):
         v = lambda *k: check.allowed_verdicts([{'对理由': x} for x in k])

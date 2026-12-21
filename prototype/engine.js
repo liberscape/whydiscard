@@ -1,5 +1,5 @@
 'use strict';
-// 命令：prep <牌谱> <座位0-3> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>
+// 命令：prep <牌谱> <座位0-3> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
 const fs = require('fs'),
   C = require('./lib/core'),
   { M } = C,
@@ -95,6 +95,11 @@ if (cmd == 'prep') {
     wr(
       c,
       req.map(q => table(...at(q))),
+    );
+  else if (cmd == 'safe')
+    wr(
+      c,
+      req.map(q => X.safer(...at(q), q.tile, q.keep)),
     );
   else if (cmd == 'whatif') {
     const [v, l] = at(req);

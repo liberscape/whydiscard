@@ -186,12 +186,14 @@ class Analysis:
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
         self._saving, self._saved_at = threading.Lock(), 0.
+        self._measuring = threading.Lock()
         self._dir = tempfile.TemporaryDirectory(prefix=f'nazekiru-{os.getpid()}-', ignore_cleanup_errors=True)
         self.tmp = self._dir.name
         self._details = {}
         self._mx = threading.Condition()
         self._closed = self._paused = self._running = False
         self._queue, self._busy = [], None
+        self.S = {}                                                # “这张牌如果是现物”的结果：(局, 事件, a, b) → {tile, who, total, n}，做不到是 None
         self.M, self.extra = {}, {}                                # 各手、各 AI 的评分表（任意两个选择的要素表从它来）；攻防难局以外的手，使用者要看才有
         try:
             if saved is None:
@@ -256,6 +258,8 @@ class Analysis:
                     self._unit(k, n)
                 ok = sum(isinstance(self.T[k][0], dict) for k in self.V)
                 s['说明'] = T('{n} 手，连原局面共 {m} 种条件组合，各按 6 种花色排列评估，合计 {k} 次', n=ok, m=combos, k=combos * 6)
+            _progress(T('{ai} 试算：危险的那张如果是现物', ai=self.names[0]))
+            self._measure_hard(list(self.V))
 
     def _read(self, run, text, seat):
         """牌谱 → 四家视角（P）和逐步牌桌（R）"""
@@ -319,6 +323,7 @@ class Analysis:
             if isinstance(self.T[k][0], dict):
                 self.factors[k] = {**{x: v for x, v in q.items() if x != 'all'}, **self.T[k][0]}
         self.M = {at(k): [x if isinstance(x, dict) else PENDING for x in v] for k, v in saved.get('scores', {}).items()}     # 以前存的没有这一项，要看时再算
+        self.S = {(r, e, tuple(a), tuple(b)): v for r, e, a, b, v in saved.get('safe', [])}                                  # 同上
         self._queue = [(k, n) for n in range(len(self.ais)) for k in self.V if self.T[k][n] == PENDING]
 
     def save(self, force=False):
@@ -343,7 +348,7 @@ class Analysis:
                     'total': o['total'], 'same': o['same'], 'ais': [a['short'] for a in o['ais']], 'left': left, 'asked': sum(map(len, answers.values())),
                 }, {
                     'id': self.id, 'time': self.made, 'seat': self.seat, 'record': self.record(), 'names': self.names,
-                    'ais': [{k: e.get(k) for k in keep} for e in self.ais], 'decisions': self.D, 'tables': tables, 'scores': scores,
+                    'ais': [{k: e.get(k) for k in keep} for e in self.ais], 'decisions': self.D, 'tables': tables, 'scores': scores, 'safe': [[*k, v] for k, v in list(self.S.items())],
                     'answers': {f'{r},{e}': v for (r, e), v in answers.items()}, 'trace': frozen(self.trace),
                 })
             except Exception as e:                                # 磁盘满了之类：不影响正在看的分析
@@ -384,6 +389,73 @@ class Analysis:
             if hard and n == 0 and isinstance(t, dict):
                 self.factors[key] = {**{k: v for k, v in q.items() if k != 'all'}, **t}
             self._mx.notify_all()
+
+    # ---------- 这张牌的危险 ----------
+    def _hot(self, key, a, b):
+        """危险的那一边、主 AI 最想打的那张牌；两边危险度差不多，或那边最想做的是立直，就没有"""
+        gap, q = self._gap(key, a, b), self.decisions[key]['q']
+        top = max((a if gap >= 0 else b), key=lambda x: q.get(x, -math.inf))
+        return top if abs(gap) >= 3 and top != 'reach' else None
+
+    def measure(self, items):
+        """“这张牌如果是立直家的现物，合计会变成多少”，用来看拦住它的是不是危险。只用主 AI。items：[(手, a, b)]，一起算更快。
+        它不进要素表：和别的要素放在一起比，它也会像立直一样几乎总排第一"""
+        import gamectx
+        run = load()
+        with self._measuring:                                      # 同一手不重复算；推理时不占 _lock，慢的 AI 算着的时候翻页不会卡住
+            todo = []
+            for key, a, b in items:
+                tile = self._hot(key, a, b)
+                if tile and (*key, tuple(a), tuple(b)) not in self.S:
+                    todo.append((key, a, b, tile, self._after_reach(*key)))
+            if not todo:
+                return
+            main = self._engine(0)
+            with self.step(T('{ai} 试算：危险的那张如果是现物', ai=self.names[0])) as s:
+                with _lock, _node_errors():
+                    found = run.safer(self.prep, [{'round': k[0], 'event': k[1] - reach, 'tile': tile, 'keep': b if tile in a else a} for k, a, b, tile, reach in todo], self.tmp)
+                js, pairs = [], []
+                for (key, a, b, _, reach), x in zip(todo, found):
+                    for j in x['all']:
+                        if reach:
+                            j['ev'].append({'type': 'reach', 'actor': j['id']})
+                        j['prefix'] = gamectx.for_case(self.P, key[0], j)
+                        js.append(j)
+                        pairs.append((a, b))
+                values, done = iter(run.balance(js, pairs, main)[0] if js else []), 0
+                for (key, a, b, tile, _), x in zip(todo, found):
+                    v = [float(next(values)) for _ in x['all']]
+                    good = [y for y in v if math.isfinite(y)]
+                    done += bool(good)
+                    self.S[(*key, tuple(a), tuple(b))] = {'tile': tile, 'who': x['who'], 'total': sum(good) / len(good), 'n': len(good)} if good else None
+                s['说明'] = T('{n} 手，共 {m} 种换法；{k} 手牌河里没有能换的牌，或本来就是现物', n=done, m=len(js), k=len(todo) - done)
+
+    def _measure_hard(self, keys):
+        """难局默认的两边。算不成只是少一句说明，不能连累要素表"""
+        try:
+            self.measure([(k, self.V[k]['a'], self.V[k]['b']) for k in keys])
+        except Exception as e:
+            self.trace.append({'步骤': T('{ai} 试算：危险的那张如果是现物', ai=self.names[0]), '失败': _engine_error(e).args[0]})
+
+    def safe(self, round_, event, a=None, b=None):
+        """界面打开一手时来要：难局导入时已经算好，自选的两边和以前的记录在这里补算"""
+        key, d = (round_, event), self._decision(round_, event)
+        if a is None:
+            if key not in self.V:
+                return {'safe': None}
+            a, b = self.V[key]['a'], self.V[key]['b']
+        elif a not in d['q'] or b not in d['q'] or a == b:
+            raise UserError(T('要比较的两边必须是这一手能做的选择。'))
+        else:
+            a, b = [a], [b]
+        try:
+            self.measure([(key, a, b)])
+        except NoLongerHere:                                       # 回看时那个 AI 已经不在了：只是少一句说明，不用报错
+            return {'safe': None}
+        except Exception as e:
+            raise _engine_error(e) from None
+        self.save()
+        return {'safe': self.S.get((*key, tuple(a), tuple(b)))}
 
     def retry(self, round_, event):
         """使用者要把没算成的再算一次"""
@@ -429,6 +501,8 @@ class Analysis:
             with self.step(T('后台：{ai} 拆解 {round} 事件{n}', ai=self.names[n], round=T(self.P['rounds'][key[0]]['name']), n=key[1])) as s:
                 self._unit(key, n)
                 s['说明'] = self._said(key, n)
+            if n == 0 and key in self.V and not self._closed:
+                self._measure_hard([key])
         if not self._closed:                                      # 关闭时由 close() 存
             self.save(force=True)
 
@@ -669,6 +743,11 @@ class Analysis:
         f = tables[0]
         if f in UNREADY:
             return {f: True, **out}
+        # solo：各种组合平均下来不明显，但其余不变、只去掉它这一项时变化明显。实测难局里约三成有这种，不说出来就和“只去掉它”的数字自相矛盾
+        rows = lambda values: sorted(({'name': k, 'value': v, 'single': f['single'][k], 'clear': abs(v) >= CLEAR, **({'solo': True} if abs(v) < CLEAR <= abs(f['single'][k]) else {})}
+                                      for k, v in values.items()), key=lambda x: -abs(x['value']))
+        # given：另一种看法，把别家立直当作前提，只比较其余要素。两种都给，界面按设置取一种（premise()）
+        given = [load().given(t['combos'], names) if isinstance(t, dict) else None for t in tables]
         by = None
         if len(self.ais) > 1:
             by = []
@@ -681,12 +760,15 @@ class Analysis:
                     one.update(base=t['base'], total=t['total'], noise=t['noise'], items={k: t['shapley'][k] for k in names}, single=t['single'])
                 by.append(one)
         return {
-            **out, 'base': f['base'], 'total': f['total'], 'noise': f['noise'], 'clear': CLEAR,
-            # solo：各种组合平均下来不明显，但其余不变、只去掉它这一项时变化明显。实测难局里约三成有这种，不说出来就和“只去掉它”的数字自相矛盾
-            'items': sorted(({'name': k, 'value': v, 'single': f['single'][k], 'clear': abs(v) >= CLEAR, **({'solo': True} if abs(v) < CLEAR <= abs(f['single'][k]) else {})}
-                             for k, v in f['shapley'].items()), key=lambda x: -abs(x['value'])),
+            **out, 'base': f['base'], 'total': f['total'], 'noise': f['noise'], 'clear': CLEAR, 'items': rows(f['shapley']),
             'combos': [{'removed': [n for t, n in enumerate(names) if s >> t & 1], 'value': v} for s, v in enumerate(f['combos'])],
             **({'by': by} if by else {}),
+            **({'safe': self.S.get((*key, tuple(a), tuple(b)), PENDING)} if self._hot(key, a, b) else {}),       # pending：界面再来要一次（safe()）
+            **({'given': {
+                'riichi': [{'name': k, 'single': f['single'][k]} for k in names if k not in given[0]['shapley']], 'without': given[0]['without'],
+                'base': given[0]['base'], 'items': rows(given[0]['shapley']),
+                **({'by': [{**x, **({} if g is None else {'base': g['base'], 'items': g['shapley'], 'without': g['without']})} for x, g in zip(by, given)]} if by else {}),
+            }} if given[0] else {}),
         }
 
     # ---------- 改条件重跑 ----------
@@ -715,6 +797,11 @@ class Analysis:
                         c['error'] = from_engine(c['error'])
                 s['结果'] = result
         return result
+
+
+def premise(f):
+    """要素表换成“别家立直当作前提”的看法。没人立直时原样。界面里的 factorsOf() 做的是同一件事"""
+    return {**f, **f['given']} if f and f.get('given') else f
 
 
 def _softmax(q):

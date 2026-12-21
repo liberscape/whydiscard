@@ -154,6 +154,10 @@ def _check_factors(text, facts, lang):
         values.setdefault(str(x['要素']), []).extend([x['影响'], x['只去掉它后的合计']])
         if not x['是否明显'] and '注意' not in x:          # 有“注意”的：平均不明显，但只去掉它时变化明显，可以说它起了作用
             weak.append(str(x['要素']))
+    for x in facts.get('要素表', {}).get('前提', []):       # 立直当作前提时，它们没有“影响”，只有去掉以后的合计
+        values.setdefault(str(x['要素']), []).append(x['只去掉它后的合计'])
+        if not x['是否明显']:
+            weak.append(str(x['要素']))
     for x in facts.get('检验结果', []):
         for n in map(str, x.get('剥离', [])):
             values.setdefault(n, []).extend(x[k] for k in ('改动前合计', '改动后合计', '变化') if k in x)
@@ -196,10 +200,13 @@ def allowed_verdicts(results):
 
 def clear_names(facts):
     """可以被称为“起作用”的要素：影响达到 0.5 的，包括只去掉它时达到的"""
-    out = [x['要素'] for x in facts.get('要素表', {}).get('各项', []) if x['是否明显'] or '注意' in x]
+    out = [x['要素'] for part in ('各项', '前提') for x in facts.get('要素表', {}).get(part, []) if x['是否明显'] or '注意' in x]
     for x in facts.get('检验结果', []):
         if x['是否明显']:
             out.append(x['改动'])
             if len(x.get('剥离', [])) == 1:
                 out.append(x['剥离'][0])
+    danger = facts.get('危险的作用')
+    if danger and danger['是否明显']:
+        out.append(T('{tile}的危险', tile=danger['牌']))
     return list({str(x): x for x in out}.values())

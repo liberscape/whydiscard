@@ -126,11 +126,20 @@ The program checks every point and sends it back if it fails:
 # 最后一条随问题种类变化
 FOCUS = {
     'zh': {'理由': '- 先回答玩家的理由在这一手里成不成立，再说真正影响大的是什么。', '如果': '- “结论”写空字符串。直接回答改动后 AI 会怎么选、变化明不明显。',
-           '讲解': '- “结论”写空字符串。说清是什么让 AI 这样取舍。', '没有原因': '没有找到影响明显的要素，必须直说“没有找到明确原因”。'},
+           '讲解': '- “结论”写空字符串。说清是什么让 AI 这样取舍。', '没有原因': '没有找到影响明显的要素，必须直说“没有找到明确原因”。',
+           '立直前提': '\n- 别家立直是这一手的前提，不要把“有人立直”当成全部答案：先说有立直时这一手本身偏向哪边（“含立直的局面”），再说其他要素各推向哪边。“含立直的局面”没有再拆开，不要替它编原因。',
+           '其余不明显': '\n- 立直以外没有影响明显的要素，要直说。',
+           '危险': '\n- “危险的作用”是把这张牌改成立直家的现物后重跑的结果：合计变化明显，才能说它的危险有影响；改了以后仍偏向另一边，就说明不只是危险的问题。'},
     'en': {'理由': '- First say whether the player\'s reason holds in this decision, then what really mattered.', '如果': '- Make "verdict" an empty string. Say directly what the AI would choose after the change and whether the change is clear.',
-           '讲解': '- Make "verdict" an empty string. Explain what makes the AI choose this way.', '没有原因': ' No factor has a clear effect, so you must say plainly that "no clear reason was found".'},
+           '讲解': '- Make "verdict" an empty string. Explain what makes the AI choose this way.', '没有原因': ' No factor has a clear effect, so you must say plainly that "no clear reason was found".',
+           '立直前提': '\n- The opponents\' riichi is a given in this decision. Do not present "someone is in riichi" as the whole answer: first say which way the position leans with the riichi in place ("Position with riichi"), then which way each other factor pushes. "Position with riichi" is not broken down further, so do not invent reasons for it.',
+           '其余不明显': '\n- Apart from the riichi, no factor has a clear effect. Say so plainly.',
+           '危险': '\n- "Effect of the danger" is a rerun with this tile made genbutsu against the riichi player. Only say its danger matters if the total changes clearly. If the AI still leans the other way after that, danger is not the only issue.'},
     'ja': {'理由': '- まずプレイヤーの理由がこの一手で成り立つかを答え、次に本当に影響が大きかったものを述べてください。', '如果': '- 「結論」は空文字列にします。変更後に AI がどう選ぶか、変化が明確かを直接答えてください。',
-           '讲解': '- 「結論」は空文字列にします。AI がこう選ぶのは何のためかを説明してください。', '没有原因': 'はっきり影響した要素がないため、「明確な理由は見つからなかった」と必ず書いてください。'},
+           '讲解': '- 「結論」は空文字列にします。AI がこう選ぶのは何のためかを説明してください。', '没有原因': 'はっきり影響した要素がないため、「明確な理由は見つからなかった」と必ず書いてください。',
+           '立直前提': '\n- 他家のリーチはこの一手の前提です。「リーチがあるから」だけで答えを済ませないでください。まずリーチがある状態でこの一手そのものがどちら寄りか（「リーチ込みの局面」）を述べ、次にほかの要素がどちらに動かしたかを述べます。「リーチ込みの局面」はそれ以上分けていないので、理由を作らないでください。',
+           '其余不明显': '\n- リーチ以外にはっきり影響した要素はありません。そのことをはっきり書いてください。',
+           '危险': '\n- 「危険の影響」は、この牌をリーチ者の現物に変えて再計算した結果です。合計がはっきり変わったときだけ、危険が影響したと書けます。変えても反対側寄りのままなら、危険だけの問題ではないということです。'},
 }
 
 _KEYS = {

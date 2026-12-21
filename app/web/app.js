@@ -12,7 +12,7 @@ const pct = p => p >= .995 && p < 1 ? '>99%' : p > 0 && p < .01 ? '<1%' : Math.r
 const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, compare: true, cold: true, solo: true, east: true, top: true,
+  hardMark: true, splitMark: true, resize: true, remember: true, premise: true, safe: true, compare: true, cold: true, solo: true, east: true, top: true,
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };
@@ -764,6 +764,7 @@ function renderDetail() {
   $('detail').querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { S.pick = +b.dataset.pick; render(); });
   $('detail').querySelectorAll('[data-share]').forEach(b => b.onclick = () => { set.share = b.dataset.share === '1'; saveSettings(); renderDetail(); });
   bindPair(d);
+  askSafe(d);
   $('trace').onclick = showTrace;
   bindAsk(d);
   $('detail').querySelectorAll('[data-tip]').forEach(bindTip);
@@ -851,7 +852,10 @@ function sideNames(d, f) {
 // ---------- 自选两个选择做对比 ----------
 // S.cmp[哪一手] = { a, b, f, error, busy }：使用者自选的两个选择和它们的要素表，正数支持 a。没有这一项就是默认的两边
 const cmpOf = d => S.cmp[keyOf(d)];
-const factorsOf = d => cmpOf(d) ? cmpOf(d).f : d.factors;
+/** 要素表的两种看法：默认把别家立直当作前提，只比较其余要素（有 f.riichi）；设置里关掉后，立直和别的要素一起比。后端两种都算好了，换着看不用重算 */
+const lens = f => set.premise && f?.given ? { ...f, ...f.given } : f;
+const factorsOf = d => lens(cmpOf(d) ? cmpOf(d).f : d.factors);
+const rowName = f => f?.riichi ? T('含立直的局面') : T('局面本身');
 const choices = d => d.candidates.filter(c => c.q != null);                   // 主 AI 认为能做的；按它的倾向排好了
 const waiting = f => !f || f.pending || f.by?.some(x => x.state === 'pending');
 
@@ -939,7 +943,50 @@ function soloNote(f) {
 /** 自选对比时，把两边的向听、进张、危险度写在图下面：它们没有单独拆成一项 */
 function pairFacts(d, f) {
   const { out } = cmpOf(d) ? differ(d, f.b[0], f.a[0]) : {};
-  return out ? `<p class="facts">${out.join(T('；'))}${T('。')}${T('向听和进张没有单独拆成一项，它们的作用都在“局面本身”里。')}</p>` : '';
+  return out ? `<p class="facts">${out.join(T('；'))}${T('。')}${T('向听和进张没有单独拆成一项，它们的作用都在“{row}”里。', { row: rowName(f) })}</p>` : '';
+}
+/** “下家立直”或“下家和对面的立直” */
+const riichiOf = f => f.riichi.length === 1 ? esc(T(f.riichi[0].name)) : T('{who}的立直', { who: f.riichi.map(x => T(x.name.slice(0, 2))).join(T('和#并列')) });
+/** 立直当作前提时的结论：有立直时这一手本身偏向哪边 → 其他要素往哪边推 → 合起来怎样 */
+function premiseLead(d, f) {
+  const [A, B] = sideNames(d, f), cls = v => Math.abs(v) < f.clear ? 0 : Math.sign(v), side = v => v > 0 ? A : B;
+  const toward = v => !f.attack_defense ? sideSay(d, v > 0 ? f.a : f.b) : (v > 0) === (f.attack === 'a') ? T('进攻') : T('防守');
+  const who = riichiOf(f), top = f.items.filter(x => x.clear), was = cls(f.base), now = cls(f.total);
+  const named = i => ({ x: esc(T(top[i].name)), to: toward(top[i].value) });
+  const own = !was ? T('面对{who}，这一手本身两边很接近。', { who }) : !top.length && was === now ? T('面对{who}，这一手本身就偏向<b>{side}</b>。', { who, side: side(was) }) : T('面对{who}，这一手本身偏向<b>{side}</b>。', { who, side: side(was) });
+  if (!f.items.length) return own + T('没有别的能单独剥离的要素。');
+  const rest = !top.length ? T('其他要素的影响都不明显。')
+    : T('其他要素里影响最大的是<b>{x}</b>（支持{to}）', named(0)) + (top.length > 1 ? T('，其次是{x}（支持{to}）。', named(1)) : f.items.length > 1 ? T('，其余的都不明显。') : T('。'));
+  const sum = !top.length && was === now ? '' : !now ? T('合起来两边很接近。') : was === now ? T('合起来仍然偏向<b>{side}</b>。', { side: side(now) }) : was ? T('合起来变成偏向<b>{side}</b>。', { side: side(now) }) : T('合起来偏向<b>{side}</b>。', { side: side(now) });
+  return own + rest + sum;
+}
+/** 立直本身退成一句背景：没有它时会怎样。几家立直轻重悬殊时，点明主要是哪家 */
+function premiseNote(f) {
+  if (!f.riichi) return '';
+  const [x, y] = [...f.riichi].sort((p, q) => Math.abs(q.single) - Math.abs(p.single)), who = riichiOf(f);
+  const each = f.by && f.by.map((r, k) => r.without == null ? '' : `${esc(AIS()[k].short)} ${signed(r.without)}`).filter(Boolean).join(T('、'));
+  return `<p class="note">${T('如果没有{who}，合计是 {v}。', { who, v: each || signed(f.without) })}${y && Math.abs(x.single) >= Math.max(f.clear, 2 * Math.abs(y.single)) ? T('影响主要来自{who}：只去掉它的立直，合计是 {v}。', { who: T(x.name.slice(0, 2)), v: signed(f.total - x.single) }) : ''}</p>`;
+}
+/** 这张牌的危险：改成立直家的现物再跑，合计会变成多少。只算主 AI。不进要素表，不然它也会几乎总排第一 */
+function safeNote(d, f) {
+  const x = f.safe;
+  if (!set.safe || !x || x === 'pending') return '';
+  const way = f.attack === 'a' ? 1 : -1, was = f.total * way, now = x.total * way, tile = esc(label(x.tile)), who = x.who.map(w => T(w)).join(T('和#并列'));
+  const said = Math.abs(now - was) < f.clear ? T('几乎不变，危险不是这一手的重点。')
+    : now < was ? T('它安全了反而更不想打，说明危险不是原因。')
+    : was >= f.clear ? T('危险让 AI 没那么想打它，但没有改变结论。')
+    : now >= f.clear ? was <= -f.clear ? T('那样就反过来偏向打它：不打它，关键是危险。') : T('那样就明显偏向打它：两边接近，是因为它危险。')
+    : was <= -f.clear && now > -f.clear ? T('那样两边就差不多了：不打它，主要是因为危险。')      // 差距至少缩小了一半
+    : T('还是不偏向打它：不只是危险的问题。');
+  return `<p class="facts">${multi() ? `${dot(0)}${esc(AIS()[0].short)}${T('：')}` : ''}${T('{tile}如果是{who}的现物，合计会从 {a} 变成 {b}。', { tile, who, a: signed(f.total), b: `<b>${signed(x.total)}</b>` })}${said}</p>`;
+}
+/** 导入时没算过的（自选的两边、以前的记录）现在去要，到了再补上那一句 */
+async function askSafe(d) {
+  const raw = cmpOf(d) ? cmpOf(d).f : d.factors, id = S.analysis.id, c = cmpOf(d);
+  if (!set.safe || raw?.safe !== 'pending' || raw.asking) return;
+  raw.asking = true;
+  try { raw.safe = (await api(`analyses/${id}/hands/${d.round}/${d.event}/safe${c ? `/${c.a}/${c.b}` : ''}`)).safe; } catch { raw.safe = null; }     // 原因在过程记录里；只是少一句说明
+  if (raw.safe && S.analysis?.id === id && isOpen(d.round, d.event) && S.hand.d === d && $('detail')) renderDetail();
 }
 const NOTHING = () => T('这一手没有能单独剥离的要素（没有人立直、点数差别不大、手里没有宝牌……），只看得到两边合起来差多少。');
 
@@ -958,6 +1005,7 @@ function factorCard(d) {
   return `<div class="card" data-card="factor"><h3>${T('各项要素起了多大作用')}${seg}</h3>${pairRow(d)}${body}</div>`;
 }
 
+const baseTip = f => f.riichi ? T('立直留着，把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目、立直等没有单独拆开的部分。') : T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。');
 function factorOne(d, f) {
   const scale = 1.04 * Math.max(f.clear * 2, Math.abs(f.base), Math.abs(f.total), ...f.items.map(x => Math.abs(x.value)));
   const w = v => Math.abs(v) / scale * 50;
@@ -968,12 +1016,12 @@ function factorOne(d, f) {
   const top = f.items.filter(x => x.clear).map(x => esc(T(x.name)));
   const lead = Math.abs(f.total) < f.clear ? T('两边很接近。') : T('合起来偏向<b>{side}</b>。', { side: f.total > 0 ? A : B });
   const why = top.length > 1 ? T('影响最大的是<b>{x}</b>，其次是{y}。', { x: top[0], y: top[1] }) : top.length && f.items.length > 1 ? T('影响最大的是<b>{x}</b>，其余的影响都不明显。', { x: top[0] }) : top.length ? T('影响最大的是<b>{x}</b>。', { x: top[0] }) : f.items.length ? T('拆出来的要素影响都不明显。') : NOTHING();
-  return `<p class="lead">${lead}${why}</p>
+  return `<p class="lead">${f.riichi ? premiseLead(d, f) : lead + why}</p>${safeNote(d, f)}
     <div class="bars"><div class="axis"><span></span><span class="ends"><span><i></i>${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })}<i class="pos"></i></span></span><span></span></div>
-    ${row(T('局面本身'), f.base, T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。'))}
+    ${row(rowName(f), f.base, baseTip(f))}
     ${f.items.map(x => row(T(x.name), x.value, tipOf(x), x.clear ? '' : 'faint')).join('')}
     ${row(T('合计'), f.total, T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: f.noise.toFixed(2) }), 'sum', f.noise)}</div>
-    <p class="note">${T('灰带以内（±0.5）影响不明显。各项会互相影响，所以不写成百分比。')}</p>
+    ${premiseNote(f)}<p class="note">${T('灰带以内（±0.5）影响不明显。各项会互相影响，所以不写成百分比。')}</p>
     ${set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }
 
@@ -981,7 +1029,7 @@ function factorOne(d, f) {
 function factorMulti(d, f) {
   const by = f.by, share = set.share !== false && f.items.length > 0, ok = by.map(x => x.state === 'ready');
   const [A, B] = sideNames(d, f);
-  const rows = [['', T('局面本身'), T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。')], ...f.items.map(x => [x.name, T(x.name), what(x.name)])];
+  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), what(x.name)])];
   const raw = (x, key) => key ? x.items[key] : x.base;
   const sum = x => Math.abs(x.base) + Object.values(x.items).reduce((s, v) => s + Math.abs(v), 0) || 1;
   const show = (x, key) => share ? raw(x, key) / sum(x) : raw(x, key);
@@ -1008,14 +1056,16 @@ function factorMulti(d, f) {
     const top = Object.entries(x.items).filter(([, v]) => Math.abs(v) >= f.clear).sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
     const lean = Math.abs(x.total) < f.clear ? T('两边很接近') : T('偏向<b>{side}</b>', { side: x.total > 0 ? A : B });
     const nth = i => esc(T(top[i][0]));
-    const why = top.length > 1 ? T('，影响最大的是{x}，其次是{y}', { x: nth(0), y: nth(1) }) : top.length && Object.keys(x.items).length > 1 ? T('，影响最大的是{x}，其余的影响都不明显', { x: nth(0) }) : top.length ? T('，影响最大的是{x}', { x: nth(0) }) : f.items.length ? T('，拆出来的要素影响都不明显') : '';
+    const why = f.riichi ? top.length > 1 ? T('，其他要素里影响最大的是{x}，其次是{y}', { x: nth(0), y: nth(1) }) : top.length ? T('，其他要素里影响最大的是{x}', { x: nth(0) }) : f.items.length ? T('，其他要素的影响都不明显') : ''
+      : top.length > 1 ? T('，影响最大的是{x}，其次是{y}', { x: nth(0), y: nth(1) }) : top.length && Object.keys(x.items).length > 1 ? T('，影响最大的是{x}，其余的影响都不明显', { x: nth(0) }) : top.length ? T('，影响最大的是{x}', { x: nth(0) }) : f.items.length ? T('，拆出来的要素影响都不明显') : '';
     const other = x.prefers === 'other' ? T('（它首选 {tile}，不在这两边里）', { tile: esc(sayIn(d, x.best)) }) : '';
     return `<span>${name}${lean}<span class="num quiet">${signed(x.total)}</span>${why}${other}${T('。')}</span>`;
   };
-  return `<div class="agree">${by.map(line).join('')}</div>${f.items.length ? '' : `<p class="lead">${NOTHING()}</p>`}
+  return `<div class="agree">${by.map(line).join('')}</div>${f.items.length ? '' : `<p class="lead">${f.riichi ? T('没有别的能单独剥离的要素。') : NOTHING()}</p>`}${safeNote(d, f)}
     <div class="bars"><div class="axis"><span></span><span class="ends"><span>‹ ${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })} ›</span></span><span></span></div>
     ${rows.map(row).join('')}${total}</div>
-    <p class="note">${share ? T('占比 = 这一项 ÷ 这个 AI 各项（含局面本身）绝对值之和。各 AI 的数值尺度不同（Miai、Akochan 的倾向更极端），按占比才好并排比较。淡色表示小于 0.5，影响不明显；各项会互相影响，这些都是把各种组合试过后的平均。') : T('数值是两边倾向的对数比，几个 AI 的单位相同：+1 表示两边的倾向相差约 2.7 倍。灰带以内（±0.5）影响不明显。')}</p>
+    ${premiseNote(f)}
+    <p class="note">${share ? T('占比 = 这一项 ÷ 这个 AI 各项（含“{row}”）绝对值之和。各 AI 的数值尺度不同（Miai、Akochan 的倾向更极端），按占比才好并排比较。淡色表示小于 0.5，影响不明显；各项会互相影响，这些都是把各种组合试过后的平均。', { row: rowName(f) }) : T('数值是两边倾向的对数比，几个 AI 的单位相同：+1 表示两边的倾向相差约 2.7 倍。灰带以内（±0.5）影响不明显。')}</p>
     ${set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果（主 AI）', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }
 
@@ -1069,7 +1119,7 @@ async function ask(d, mode, text) {
   const id = S.analysis.id, fail = m => { if (isOpen(d.round, d.event) && $('ask-error')) $('ask-error').innerHTML = notice(m); };
   let j;
   try {
-    j = S.job = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
+    j = S.job = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, given: !!set.premise, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
     renderDetail();
     while (j.state === 'running') {
       await wait(500);
@@ -1185,6 +1235,7 @@ const TABS = {
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
       <h3>${T('打开牌谱时')}</h3>${check('top', T('列出先看哪几手'), T('停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去'))}
+      <h3>${T('要素表')}</h3>${check('premise', T('把别家立直当作前提'), T('有人立直时，先看这一手本身偏向哪边，再比较点数、宝牌、亲家等哪个影响大。关掉后立直也放在一起比，那样它几乎总排第一'))}${check('safe', T('这张牌的危险起了多大作用'), T('把危险的那张改成立直家的现物再算一次，看拦住它的是不是危险'))}
       <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
       <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('除了 Miai，AI 都把对局当成半庄。分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;

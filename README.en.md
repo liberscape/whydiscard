@@ -22,16 +22,14 @@ A typical explanation would say "you have to balance efficiency and defense". Wh
 
 | Factor | Effect | Meaning |
 |---|---|---|
-| Position itself | +0.93 | What remains after all the factors below are removed |
-| Score situation | **+3.36** | Last place with 6600 points pushes the AI to attack |
-| Toimen's riichi | **−2.04** | Pulls toward folding |
-| Shimocha's riichi | **−2.02** | Pulls toward folding |
-| Endgame timing | +0.21 | Under 0.5 on average: no clear effect |
+| Position with riichi | **−3.26** | Facing two riichi, with the factors below left out, the AI leans toward folding |
+| Score situation | **+3.58** | Last place with 6600 points pushes the AI to attack |
+| Endgame timing | +0.13 | Under 0.5: no clear effect |
 | **Total** | **+0.45** | The two sides are very close |
 
-Positive numbers favor discarding 3s (push). Negative numbers favor discarding East (fold). The table shows three things:
+Positive numbers favor discarding 3s (push). Negative numbers favor discarding East (fold). The results show three things:
 
-- The total is under 0.5, so the two choices are about equal. Discarding East was not a mistake.
+- Against two riichi the position itself leans toward folding. The score situation brings it back to about even. The total is under 0.5, so discarding East was not a mistake.
 - If all four players had the same score, the AI would clearly switch to East: the total goes from +0.45 to −3.84.
 - Without the two riichi, the AI would prefer 3s much more strongly: the total becomes +4.60.
 
@@ -103,9 +101,11 @@ flowchart TD
 
 1. **Rating.** The AI gives every available choice a score. The gap between two choices is the "total".
 2. **Finding push/fold spots.** When someone else has declared riichi and you have not, a decision is broken down automatically if you and the AI chose differently, or if the attacking tile and the safe tile are not the same. It is marked as a push/fold spot when one side is clearly more dangerous than the other.
-3. **Removing factors.** For example, it removes one player's riichi, levels the four scores or replaces the dora. Every changed record has to pass a rules check first. Illegal ones are not used.
-4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over all combinations (its Shapley value). The factors plus "position itself" add up exactly to the total.
-5. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
+3. **Removing factors.** For example, it levels the four scores, replaces the dora or removes one player's riichi. Every changed record has to pass a rules check first. Illegal ones are not used.
+4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over the combinations (its Shapley value).
+5. **Taking the riichi as given.** There is no push/fold question until someone declares riichi, so if a riichi is ranked together with scores and dora it almost always comes first, which tells you nothing. By default, the other factors are compared using only the combinations where the riichi is still there. They add up, together with "position with riichi", exactly to the total. What the total would be without the riichi is written below the chart. You can switch back to ranking everything together in the settings.
+6. **Checking whether danger is the reason.** The dangerous tile is made genbutsu against the riichi player and the position is computed again. A large change means the danger of that tile is the key point. A small one means it is something else. If no tile in the riichi player's discards can be swapped, this step is not possible and the app leaves the sentence out.
+7. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
 
 The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand.
 

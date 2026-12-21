@@ -15,7 +15,7 @@ import uuid
 
 from . import check, i18n, llm, models, prompts
 from .i18n import LANGS, T, join, lookup, render
-from .service import CLEAR, UserError
+from .service import CLEAR, UserError, premise
 
 REWRITES = 2                               # 结论最多退回重写几次
 TILE_NAMES = {**{f'{n}{s}': T('{n}' + c, n=str(n)) for s, c in zip('mps', '万饼索') for n in range(1, 10)},
@@ -135,9 +135,16 @@ def build_facts(d, indexed):
         facts['开局点数'] = dict(zip((s['rel'] for s in t['seats']), t['startScores']))
         facts['开局点数合计'] = sum(t['startScores'])
     elif f:
-        facts['要素表'] = {'说明': T('各项影响加上局面本身等于合计'), '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
+        riichi = f.get('riichi') or []
+        facts['要素表'] = {**({'说明': T('别家立直是前提，一直保留。各项影响加上“含立直的局面”等于合计'),
+                             '前提': [{'要素': T(x['name']), '只去掉它后的合计': round(f['total'] - x['single'], 2), '是否明显': abs(x['single']) >= CLEAR} for x in riichi],
+                             **({'立直全部去掉后的合计': round(f['without'], 2)} if len(riichi) > 1 else {})} if riichi else {'说明': T('各项影响加上局面本身等于合计')}),
+                        '含立直的局面' if riichi else '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
                         '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
                                 **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
+        x = f.get('safe')
+        if x and x != 'pending':
+            facts['危险的作用'] = {'牌': tile_name(x['tile']), '如果是谁的现物': [T(w) for w in x['who']], '合计会变成': round(x['total'], 2), '是否明显': abs(x['total'] - f['total']) >= CLEAR}
     return facts
 
 
@@ -167,7 +174,7 @@ _VERDICTS = {'': '', **{_key(lookup(v, c)): v for v in ('支持', '部分支持'
 class Job:
     """一次提问。在后台线程里跑，界面轮询 view()"""
 
-    def __init__(self, analysis, round_, event, text, mode, a=None, b=None):
+    def __init__(self, analysis, round_, event, text, mode, a=None, b=None, given=True):
         self.id, self.analysis, self.at = uuid.uuid4().hex[:12], analysis, (round_, event)
         self.text, self.mode, self.lang = str(text or '').strip(), mode, i18n.lang()     # 用提问时的界面语言回答
         if mode not in ('ask', 'explain'):
@@ -186,6 +193,10 @@ class Job:
             raise UserError(T('这一手的要素表还在计算，算完再提问。'))
         if self.d['factors'] and (self.d['factors'].get('gone') or self.d['factors'].get('failed')):
             self.d['factors'] = None                  # 没有算成；或回看时，当时没算完、那个 AI 也不在了
+        if self.d['factors'] and self.d['factors'].get('safe') == 'pending':
+            self.d['factors']['safe'] = analysis.safe(round_, event, *((a, b) if a and b else ()))['safe']
+        if given:                                     # 和使用者正在看的要素表用同一种看法，讲解里的数字才对得上
+            self.d['factors'] = premise(self.d['factors'])
         if self.d['after_reach']:
             raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
         self.a, self.b = sides(self.d)
@@ -364,7 +375,9 @@ class Job:
         verdicts = check.allowed_verdicts(facts['检验结果']) if kind == '理由' else ['']
         names = check.clear_names(facts)
         focus = prompts.FOCUS[self.lang]
-        more = focus[kind] + (focus['没有原因'] if kind == '讲解' and not names else '')
+        table = facts.get('要素表', {})
+        more = focus[kind] + (focus['没有原因'] if kind == '讲解' and not names else '') + (focus['立直前提'] if table.get('前提') else '') \
+            + (focus['危险'] if '危险的作用' in facts else '') + (focus['其余不明显'] if table.get('前提') and not any(x['是否明显'] or '注意' in x for x in table['各项']) else '')
         self.stage = T('正在写结论')
         ask = T('玩家说：{text}', text=self.text) if self.text else T('玩家想听这一手的讲解。')
         rules = prompts.fill(prompts.WRITE[self.lang], AI=self.ai, VERDICTS=self._say(join(map(T, verdicts), ' 或 ')), NAMES=self._say(join(names) if names else T('（没有）')))
@@ -409,6 +422,8 @@ class Job:
         top = [x for x in f['items'] if x['clear']] if f else []
         if top:
             out.append(T('这一手影响明显的要素是{names}。', names=join(T('{name}（{v}）', name=T(x['name']), v=num(x['value'])) for x in top[:3])))
+        elif f and f.get('riichi'):
+            out.append(T('立直以外，没有影响明显的要素。'))
         return {'text': join(out, '') if out else T('没有可用的重跑结果。'), 'verdict': verdict, 'blocked': 0, 'by': '程序'}
 
     def _side(self, v):
@@ -440,12 +455,12 @@ jobs = {}
 _start = threading.Lock()
 
 
-def ask(analysis, round_, event, text, mode, a=None, b=None):
+def ask(analysis, round_, event, text, mode, a=None, b=None, given=True):
     with _start:                           # 同时只处理一个问题，避免误点重复花 token
         if any(j.state == 'running' for j in jobs.values()):
             raise UserError(T('上一个问题还没答完，请等它结束或先停止。'))
         jobs.clear()
-        job = Job(analysis, round_, event, text, mode, a, b)
+        job = Job(analysis, round_, event, text, mode, a, b, given)
         jobs[job.id] = job
         return job.start()
 

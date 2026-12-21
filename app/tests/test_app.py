@@ -95,6 +95,79 @@ class 示例牌谱(unittest.TestCase):
             self.assertEqual(len(f['combos']), 2 ** len(f['items']))
             self.assertTrue(all(math.isfinite(c['value']) for c in f['combos']))
 
+    def test_立直当作前提时只比较其余要素(self):
+        run, n = service.engine(), 0
+        for key in self.a.factors:
+            f = self.a.detail(*key)['factors']
+            g, riichi = f['given'], [x['name'] for x in f['items'] if x['name'].endswith('立直')]       # 难局必有别家立直
+            self.assertEqual({x['name'] for x in g['riichi']}, set(riichi))
+            self.assertEqual({x['name'] for x in g['items']}, {x['name'] for x in f['items']} - set(riichi))
+            self.assertAlmostEqual(g['base'] + sum(x['value'] for x in g['items']), f['total'], 5)
+            find = lambda gone: next(c['value'] for c in f['combos'] if set(c['removed']) == set(gone))
+            self.assertEqual((g['without'], g['base']), (find(riichi), find([x['name'] for x in g['items']])))
+            keep = [c['value'] for c in f['combos'] if not set(c['removed']) & set(riichi)]                # 去掉过立直的组合一个都没用到
+            self.assertEqual(run.shapley(keep, len(g['items'])), [next(x['value'] for x in g['items'] if x['name'] == k) for k in f['combos'][-1]['removed'] if k not in riichi])
+            self.assertEqual(service.premise(f)['items'], g['items'])
+            n += len(g['items'])
+        self.assertGreater(n, 10)
+        self.assertEqual(service.premise({'items': []}), {'items': []})                                   # 没人立直时原样
+        self.assertIsNone(run.given([1., 0.], ['点数状况']))
+
+    def test_这张牌如果是现物(self):
+        a, run, made = self.a, service.engine(), 0
+        for key in a.factors:
+            f = a.detail(*key)['factors']
+            if 'safe' not in f:
+                self.assertLess(abs(a._gap(key, f['a'], f['b'])), 3)                                      # 两边一样危险，谈不上这张牌的危险
+                continue
+            x = f['safe']
+            self.assertNotEqual(x, 'pending')                                                             # 难局导入时就算好
+            made += x is not None
+            if x:
+                self.assertIn(x['tile'], f['a'] + f['b'])
+                self.assertTrue(math.isfinite(x['total']))
+        self.assertGreater(made, 3)
+        for key, tile, who, total in (((6, 67), '7m', ['下家', '对面'], 5.57), ((7, 28), '1p', ['下家'], 3.09)):
+            x = a.detail(*key)['factors']['safe']
+            self.assertEqual((x['tile'], x['who']), (tile, who))
+            self.assertAlmostEqual(x['total'], total, delta=.02)
+        self.assertIsNone(a.detail(7, 20)['factors']['safe'])                                             # 立直家只打过两张，没有能换的
+
+        # 改出来的局面：只换了立直家牌河里的一张，换成那张牌；立直宣言牌和其余的都没动
+        n = len(a.trace)
+        found = run.safer(a.prep, [{'round': 6, 'event': 67, 'tile': '7m', 'keep': ['4s']}], a.tmp)[0]
+        river = lambda j: [(e['actor'], e['pai']) for e in j['ev'] if e['type'] == 'dahai']
+        rivers = [river(j) for j in found['all']]
+        self.assertEqual(len({str(r) for r in rivers}), len(rivers))
+        same = [i for i in range(len(rivers[0])) if len({r[i] for r in rivers}) == 1]
+        for r in rivers:
+            changed = [r[i] for i in range(len(r)) if i not in same]
+            self.assertEqual({p for _, p in r if p == '7m'}, {'7m'})
+            self.assertEqual(len({x for x, p in changed if p == '7m'}), 2)                                # 两家立直，各换一张
+            self.assertNotIn('4s', [p for _, p in changed])
+
+        # 已经算过的不重算；自选的两边现算，反过来正负相反；选得不对时拒绝
+        self.assertEqual(a.safe(6, 67)['safe'], a.detail(6, 67)['factors']['safe'])
+        self.assertEqual(len(a.trace), n)
+        x, y = a.safe(6, 67, '4s', '7p')['safe'], a.safe(6, 67, '7p', '4s')['safe']
+        self.assertEqual((x['tile'], y['tile'], len(a.trace)), ('7p', '7p', n + 2))
+        self.assertAlmostEqual(x['total'], -y['total'], places=5)
+        self.assertEqual(a.compare(6, 67, '4s', '7p', wait=60)['safe'], x)
+        with self.assertRaises(UserError):
+            a.safe(6, 67, '4s', 'nope')
+
+    def test_试算现物出错时不影响要素表(self):
+        from unittest import mock
+        key = (6, 67)
+        kept, n = dict(self.a.S), len(self.a.trace)
+        self.addCleanup(self.a.S.update, kept)
+        self.a.S.clear()
+        with mock.patch.object(service.engine(), 'safer', side_effect=RuntimeError('坏了')):
+            self.a._measure_hard([key])
+        self.assertTrue(any('失败' in t for t in self.a.trace[n:]))
+        self.assertEqual(self.a.detail(*key)['factors']['safe'], 'pending')                               # 打开那一手时还会再试
+        self.assertIn('total', self.a.detail(*key)['factors'])
+
     def test_改条件重跑会留下过程记录(self):
         r, e = next(iter(self.a.factors))
         f = self.a.detail(r, e)['factors']
@@ -175,7 +248,11 @@ class 本机服务(unittest.TestCase):
         code, d = self.ask('GET', f'/api/analyses/{o["id"]}/hands/{h["round"]}/{h["event"]}')
         self.assertEqual((code, d['name']), (200, h['name']))
         code, t = self.ask('GET', f'/api/analyses/{o["id"]}/trace/export')
-        self.assertEqual((code, len(t)), (200, 5))           # 载入 AI、读牌谱、评估、找难局、拆解
+        self.assertEqual((code, len(t)), (200, 6))           # 载入 AI、读牌谱、评估、找难局、拆解、试算现物
+        code, x = self.ask('GET', f'/api/analyses/{o["id"]}/hands/6/67/safe')
+        self.assertEqual((code, x['safe']['tile'], round(x['safe']['total'], 1)), (200, '7m', 5.6))
+        self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/hands/6/67/safe/4s/7p')[1]['safe']['tile'], '7p')
+        self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/hands/6/67/safe/4s/4s')[0], 400)
         self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/factors')[1]['left'], 0)
         code, ais = self.ask('GET', '/api/ais')
         self.assertEqual((code, ais['selected'], ais['entries'][0]['name']), (200, [ais['entries'][0]['id']], 'Mortal 298k'))
@@ -551,6 +628,9 @@ class 多个AI(unittest.TestCase):
                 self.assertEqual(set(x['items']), {i['name'] for i in f['items']})
                 self.assertEqual(x['prefers'], 'a' if x['best'] in f['a'] else 'b' if x['best'] in f['b'] else 'other')
             self.assertAlmostEqual(f['by'][0]['total'], f['total'], places=9)
+            for x in f['given']['by']:
+                self.assertAlmostEqual(x['base'] + sum(x['items'].values()), x['total'], places=6)
+                self.assertEqual(set(x['items']), {i['name'] for i in f['given']['items']})
 
     def test_东风战要告诉能懂的AI(self):
         """Miai 的输入里有“东风战”这一项，要传给它；别的 AI 只能当成半庄，界面和 LLM 都要知道"""
@@ -889,6 +969,7 @@ class 牌谱记录(unittest.TestCase):
         hard, key = next(iter(a.factors)), next(k for k in a.decisions if k not in a.V)
         pairs = [(k, *list(a.decisions[k]['q'])[:2]) for k in (hard, key)]
         want = [a.compare(*k, x, y, wait=60) for k, x, y in pairs]
+        safe = {k: v for k in a.V if (v := a.S.get((*k, tuple(a.V[k]['a']), tuple(a.V[k]['b']))))}
         a.close()
         x = self.h.load(a.id)
         load, models.engine = models.engine, lambda e: self.fail('回看时不该载入 AI')
@@ -898,7 +979,9 @@ class 牌谱记录(unittest.TestCase):
             self.assertEqual([json.dumps(b.compare(*k, x_, y)) for k, x_, y in pairs], [json.dumps(w) for w in want])
         finally:
             models.engine = load
-        x.pop('scores')                                               # 以前存的记录没有这一项：要看时重算那一手
+        self.assertTrue(x['safe'])
+        x.pop('scores')                                               # 以前存的记录没有这两项：要看时重算那一手
+        x.pop('safe')
         c = Analysis(x['record'], x['seat'], saved=x)
         self.addCleanup(c.close)
         self.assertEqual(c.factor_status()['left'], 0)
@@ -906,10 +989,14 @@ class 牌谱记录(unittest.TestCase):
         for (k, x_, y), w in zip(pairs, want):
             self.assertAlmostEqual(c.compare(*k, x_, y, wait=60)['total'], w['total'], delta=1e-3)
         self.assertEqual(json.dumps(c.overview(), default=float), one)
+        k = next(iter(safe))
+        self.assertEqual(c.detail(*k)['factors']['safe'], 'pending')
+        self.assertAlmostEqual(c.safe(*k)['safe']['total'], safe[k]['total'], delta=1e-3)
         x['ais'][0].update(id='不存在了', file='Z:/nothing.pth')
         d = Analysis(x['record'], x['seat'], saved=x)
         self.addCleanup(d.close)
         self.assertTrue(d.compare(*key, *pairs[1][1:], wait=60)['gone'])       # AI 不在了：说清楚，不报错
+        self.assertIsNone(d.safe(*k)['safe'])
 
     def test_没算完的要素表回看时接着算(self):
         main = models.chosen()[0]
