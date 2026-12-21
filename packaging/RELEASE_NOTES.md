@@ -10,46 +10,28 @@ SHA-256: `{sha256}`
 
 别的 AI 告诉你何切，它告诉你为何切。日麻**赛后**复盘软件，免费开源，永不收费。
 
-### 0.1.1 更新了什么
+### 0.2.0 更新了什么
 
-这一版主要是修复问题。**从 0.1.0 升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。0.1.0 没有检查更新的功能，所以不会提示你升级。
+这一版改了有人立直时要素表的比法。**从 0.1.0 或 0.1.1 升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。
 
-**安全**
-- 0.1.0 把 LLM 的 key 以明文存在 `llm.json` 里。现在用你的 Windows 账号加密保存，升级后第一次打开时，旧的会自动转换。如果你把这个文件发给过别人，或备份到了别处，建议到服务商那里换一个新 key。
+**升级后，有人立直的手，要素表会和以前不一样**
+- 以前把别家的立直和点数、宝牌放在一起排名，立直几乎总排第一：我们测的 560 手里占 88%。这等于没说，还会低估别的要素。
+- 现在默认把立直当作前提。第一行变成“含立直的局面”，表示面对立直时，这一手本身偏向哪边；下面只比较其余要素。没有立直时合计会是多少，另写在图下面。
+- 立直以外没有影响明显的要素时，会直接说明。这并不少见，测试里约四成的攻防局面是这样。
+- AI 的选择、合计和失误列表都没有变。以前分析过的牌谱也按新的比法显示，不用重新导入。
+- 想用以前的比法，在设置的“失误、对比与时间轴”里关掉“把别家立直当作前提”。
 
-**修复：打不开、卡住、丢东西**
-- 在刚装好的 Windows 上，安装额外组件、连接 OpenAI 等部分 LLM 服务商时会报连不上。原因是系统缺少根证书，不是你的网络有问题。现在软件自带一份。
-- 没装过微软 VC 运行库的电脑上，安装 PyTorch 运行环境总是失败，RiichiLM 和 Miai 的显卡版都用不了。
-- 默认端口被 Windows 保留时，0.1.0 会打不开（开着 Hyper-V、WSL 的电脑常遇到）。现在会自动换一个端口。
-- 换了端口后，界面设置会像全丢了一样。现在设置存在数据文件夹里，以前的自动搬过来。
-- 后台计算要素表时出错，界面会一直等下去。现在会说明原因，接着算别的手，也可以点“再算一次”。
-- 没有放权重时，打不开以前分析过的牌谱。
-- 更换 PyTorch 运行环境失败或中途取消时，原来装好的会丢失。
-- 软件意外退出后，会留下含有牌谱内容的临时文件。现在下次启动时会清掉。
-
-**修复：结果不对或容易误解**
-- **用 Miai 分析东风战的结果不准。** Miai 能区分东风战和半庄，0.1.0 却一律按半庄传给它。已经改正。以前用 Miai 分析过的东风战，要重新导入牌谱才会得到正确的结果。
-- 其他 AI 都把东风战当成半庄，越接近终局越不准。这一点软件改变不了，现在遇到东风战会提醒。
-- 有一项检验和你的理由对不上时，LLM 仍可能写“理由成立”。现在最多只能写“部分成立”。
-- 有的要素平均影响不明显，在这一手里单独去掉却变化很大，图和检验看起来互相矛盾。现在图下面会说明。
-- “攻防难局”把两边差不多安全的手也标了进去。现在只标危险度明显不同的，所以标出来的会比以前少，要素表不受影响。
-- LLM 复述你写的牌和数字时，会被误当成编造的数字退回重写。
-- 主 AI 换成别的以后，给 LLM 的提示词和界面说明仍写着 Mortal。
-- 切换语言后，检验名称和“测试连接”的结果不跟着换。
-
-**新增**
-- 每局结束时显示役种、番、符和点数。按手牌算出，和点数变化对得上才显示。
-- 打开牌谱时，先列出和 AI 差得最多的三手（可以在设置里关掉）。
-- 设置的“关于”里有“检查更新”。点了才会连接 GitHub 查一次，不会自动检查，也不会自动下载。
-- 窗口较小时，不用滚动也能看到手牌。
-- 雀魂脚本 0.4.0：另外记下对局类型和里宝牌；牌谱下载失败时说明原因。已经装了脚本的，脚本管理器会自动更新。
+**新增：这张牌的危险起了多大作用**
+- 两边危险度明显不同时，把危险的那张牌改成立直家的现物，再算一次，写出合计会变成多少。变化大，说明关键是这张牌危险；变化不大，就是别的原因。
+- 立直家牌河里没有合适的牌能换时，不会显示这一句。同时用几个 AI 时，只用主 AI 算。不想看可以在设置里关掉。
+- 你的理由交给 LLM 检验时，讲解也用同样的比法，并能引用这个结果。
 
 **还没有验证的**
-- 雀魂脚本新记的对局类型和里宝牌，只用模拟数据测过，没有在真实页面上核对。读不出来时不会写入，不影响保存牌谱。
-- 向 LLM 提问的部分，这一版改过之后只用模拟服务测过，没有用真实的 LLM 重新测。
+- 上面的比例来自 AI 自我对局的牌谱（用 Mortal 298k 算），没有用真人牌谱测过。
+- LLM 的讲解改过之后只用模拟服务测过，没有用真实的 LLM 测。
 - 没有在 Windows 10 上测过。国际服和日服也没有试过。
 
-其他已知的限制写在 [README](https://github.com/liberscape/whydiscard#readme) 里。
+还在用 0.1.0 的，请也看一下 [0.1.1 的更新说明](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)，里面有关于 LLM key 的安全提醒。其他已知的限制写在 [README](https://github.com/liberscape/whydiscard#readme) 里。
 
 ### 安装
 
@@ -72,46 +54,28 @@ SHA-256: `{sha256}`
 
 Other AIs tell you what to discard. This one tells you why. A **post-game** review app for riichi mahjong. Free and open source, and it always will be.
 
-### What changed in 0.1.1
+### What changed in 0.2.0
 
-This version mainly fixes problems. **To upgrade from 0.1.0**, close the app and run the new installer. Your settings, analyzed games and weights are kept. Version 0.1.0 has no update check, so it will not tell you about this release.
+This version changes how the factor table compares things when someone is in riichi. **To upgrade from 0.1.0 or 0.1.1**, close the app and run the new installer. Your settings, analyzed games and weights are kept.
 
-**Security**
-- Version 0.1.0 stored your LLM key as plain text in `llm.json`. The key is now encrypted with your Windows account, and an old key is converted the first time you open the new version. If you ever sent that file to someone or backed it up elsewhere, we recommend replacing the key with your provider.
+**After upgrading, factor tables look different when someone is in riichi**
+- Opponents' riichi used to be ranked together with scores and dora, and it almost always came first: in 88% of the 560 decisions we tested. That tells you nothing, and it also made the other factors look smaller than they are.
+- By default, the riichi is now taken as given. The first row is "Position with riichi", which shows which way the position itself leans when facing the riichi. Only the other factors are compared below it. What the total would be without the riichi is written below the chart.
+- If nothing apart from the riichi has a clear effect, the app says so. This is not rare: it was the case for about 40% of the push/fold decisions we tested.
+- The AI's choices, the totals and the list of mistakes have not changed. Games you analyzed before are also shown the new way, with no need to import them again.
+- To go back to the old comparison, turn off "Treat opponents' riichi as a given" under Settings → Mistakes, comparison and timeline.
 
-**Fixed: not starting, hanging, losing things**
-- On a newly installed Windows, installing extra components or connecting to some LLM providers such as OpenAI failed with a connection error. The cause was missing root certificates in Windows, not your network. The app now includes its own set.
-- Installing the PyTorch runtime always failed on PCs without the Microsoft Visual C++ runtime, so RiichiLM and the GPU version of Miai could not be used.
-- Version 0.1.0 could not start if Windows had reserved its default port, which is common on PCs with Hyper-V or WSL. The app now switches to another port.
-- After a port change, all display settings seemed to be lost. They are now kept in the data folder, and your old settings are moved there.
-- If an error occurred while a factor table was being calculated, the app kept waiting forever. It now shows the reason, carries on with the other decisions and lets you click "Try again".
-- Games you had already analyzed could not be opened without AI weights.
-- If changing the PyTorch runtime failed or was cancelled, the working one was lost.
-- After a crash, temporary files containing game log data stayed on your PC. They are now removed the next time the app starts.
-
-**Fixed: wrong or misleading results**
-- **Results from Miai for east-only games were inaccurate.** Miai can tell east-only games from east-south games, but version 0.1.0 always told it the game was east-south. This is fixed. If you analyzed east-only games with Miai before, import those logs again to get correct results.
-- The other AIs treat every game as east-south, so they become less accurate towards the end of an east-only game. The app cannot change that, but it now shows a note for such games.
-- The LLM could still write "Reason holds" when one of the tests contradicted your reason. Now the most it can say is "Partly holds".
-- Some factors have little effect on average but a large effect when removed alone, so the chart and the test seemed to contradict each other. A note below the chart now explains this.
-- "Push/fold spot" was also shown for decisions where both options were about equally safe. It now appears only when the danger clearly differs, so you will see fewer of them. Factor tables are not affected.
-- When the LLM repeated tiles or numbers you had written, they were mistaken for made-up numbers and the answer was rejected.
-- With a different main AI, the instructions for the LLM and some on-screen text still said Mortal.
-- Test names and the "Test connection" result did not follow a change of language.
-
-**New**
-- Yaku, han, fu and points at the end of each round. They are worked out from the hand and shown only if they match the change in points.
-- When you open a log, the app lists the three decisions that differ most from the AI. You can turn this off in the settings.
-- "Check for updates" under Settings → About. It contacts GitHub once when you click it. The app never checks or downloads by itself.
-- In a small window, your hand is visible without scrolling.
-- Mahjong Soul script 0.4.0 also records the game type and ura dora, and gives the reason when a log cannot be downloaded. If you already have the script, your script manager updates it automatically.
+**New: how much the tile's danger mattered**
+- When one side is clearly more dangerous, the app makes the dangerous tile genbutsu against the riichi player, computes the position again and shows what the total would become. A large change means the danger of that tile is the key point. A small one means it is something else.
+- If no tile in the riichi player's discards can be swapped, this sentence is left out. With several AIs, only the main AI is used for it. You can turn it off in the settings.
+- When the LLM tests your reason, its explanation uses the same comparison and can refer to this result.
 
 **Not verified yet**
-- The game type and ura dora recorded by the new script were tested only with simulated data, not on the real page. If they cannot be read, they are left out and the log is still saved.
-- The changes to the LLM feature were tested only with a simulated service, not with a real LLM.
+- The percentages above come from games the AI played against itself, computed with Mortal 298k. They have not been measured on games between people.
+- The changes to the LLM explanations were tested only with a simulated service, not with a real LLM.
 - The app has not been tested on Windows 10, and the script has not been tried on the international or Japanese servers.
 
-Other known limits are listed in the [README](https://github.com/liberscape/whydiscard/blob/main/README.en.md).
+If you are still on 0.1.0, please also read the [notes for 0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1), which include a security notice about your LLM key. Other known limits are listed in the [README](https://github.com/liberscape/whydiscard/blob/main/README.en.md).
 
 ### Installation
 
@@ -134,46 +98,28 @@ Other known limits are listed in the [README](https://github.com/liberscape/whyd
 
 ほかの AI は「何切る」を教えます。これは「なぜ切る」を教えます。リーチ麻雀の**対局後**の検討ソフトです。無料のオープンソースで、今後も無料です。
 
-### 0.1.1 の変更点
+### 0.2.0 の変更点
 
-主に不具合の修正です。**0.1.0 からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。0.1.0 には更新を確認する機能がないため、ソフト上での通知はありません。
+リーチがある局面での、要素表の比べ方を変えました。**0.1.0 または 0.1.1 からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。
 
-**セキュリティ**
-- 0.1.0 は LLM のキーを暗号化せずに `llm.json` に保存していました。今後は Windows アカウントで暗号化して保存します。以前のキーは、更新後に初めて開いたときに自動で変換します。このファイルを人に送ったり、別の場所にバックアップしたりしたことがある場合は、提供元で新しいキーに替えることをおすすめします。
+**更新後は、リーチがある局面の要素表が以前と変わります**
+- これまでは他家のリーチを点数やドラと並べて順位を付けていたため、ほとんどいつもリーチが 1 位でした（調べた 560 手のうち 88%）。これでは何も言っていないのと同じで、ほかの要素の影響も実際より小さく出ていました。
+- 今後は、既定でリーチを前提として扱います。最初の行は「リーチ込みの局面」で、リーチに対してこの一手そのものがどちら寄りかを示します。その下では、ほかの要素だけを比べます。リーチがなければ合計がいくつになるかは、図の下に書きます。
+- リーチ以外にはっきり影響した要素がないときは、そのとおりに書きます。珍しいことではなく、調べた押し引きの局面の約 4 割がそうでした。
+- AI の選択、合計、ミスの一覧は変わりません。以前に解析した牌譜も新しい比べ方で表示されるので、読み込み直す必要はありません。
+- 以前の比べ方に戻すには、設定の「ミス・比較・タイムライン」で「他家のリーチを前提とする」をオフにしてください。
 
-**修正：開かない、止まる、消える**
-- インストールしたばかりの Windows では、追加コンポーネントのインストールや OpenAI など一部の LLM 提供元への接続が「接続できない」エラーになりました。原因はネットワークではなく、Windows にルート証明書が不足していたことです。ソフトに証明書を同梱しました。
-- Microsoft Visual C++ ランタイムのない PC では、PyTorch 実行環境のインストールが必ず失敗し、RiichiLM と Miai の GPU 版が使えませんでした。
-- 既定のポートが Windows に予約されていると、0.1.0 は開けませんでした（Hyper-V や WSL を使っている PC でよく起こります）。自動で別のポートに切り替えるようにしました。
-- ポートが変わると、画面の設定がすべて消えたように見えました。設定をデータフォルダーに保存するようにし、以前の設定も自動で移します。
-- 要素表の計算中にエラーが起きると、画面が待機したままになりました。理由を表示してほかの局面の計算を続け、「もう一度計算する」も選べるようにしました。
-- 重みがないと、以前に解析した牌譜を開けませんでした。
-- PyTorch 実行環境の変更に失敗したり途中で中止したりすると、元の環境が失われました。
-- 異常終了すると、牌譜の内容を含む一時ファイルが残りました。次に起動したときに削除します。
-
-**修正：結果の誤り、誤解しやすい表示**
-- **Miai による東風戦の解析結果が不正確でした。** Miai は東風戦と半荘戦を区別できますが、0.1.0 は常に半荘戦として渡していました。これを修正しました。以前に Miai で解析した東風戦は、牌譜をもう一度読み込むと正しい結果になります。
-- ほかの AI は東風戦も半荘戦として扱うため、終局に近いほど不正確になります。これはソフト側では変えられないため、東風戦では注意書きを表示します。
-- 検証の一つがあなたの理由と合わなくても、LLM が「理由は成立」と書くことがありました。今後は最大でも「一部成立」までです。
-- 平均では影響が小さくても、その局面で単独で除くと大きく変わる要素があり、図と検証が矛盾して見えました。図の下に説明を表示します。
-- 「押し引きの難所」が、どちらも同じくらい安全な局面にも付いていました。危険度がはっきり違う局面だけに付けるため、数は以前より減ります。要素表には影響しません。
-- あなたが書いた牌や数字を LLM が繰り返すと、作った数字と誤って判定され、書き直しになっていました。
-- メイン AI を変えても、LLM への指示文と画面の説明が Mortal のままでした。
-- 言語を切り替えても、検証の名前と「接続テスト」の結果が切り替わりませんでした。
-
-**追加**
-- 各局の終わりに、役、翻、符、点数を表示します。手牌から計算し、点数の動きと一致した場合だけ表示します。
-- 牌譜を開くと、AI との差が最も大きい三つの局面を最初に示します（設定でオフにできます）。
-- 設定の「このソフトについて」に「更新を確認」を追加しました。押したときだけ GitHub に一度接続します。自動での確認やダウンロードはしません。
-- 小さいウィンドウでも、スクロールせずに手牌が見えます。
-- 雀魂スクリプト 0.4.0：対局の種類と裏ドラも記録し、牌譜をダウンロードできないときは理由を表示します。導入済みの場合は、スクリプト管理ツールが自動で更新します。
+**追加：その牌の危険がどれだけ影響したか**
+- 二つの選択の危険度がはっきり違うとき、危険な方の牌をリーチ者の現物に変えてもう一度計算し、合計がいくつになるかを書きます。大きく変わるなら、決め手はその牌の危険さです。あまり変わらなければ、別の理由です。
+- リーチ者の河に入れ替えられる牌がないときは、この一文は出ません。複数の AI を使っているときは、メイン AI だけで計算します。設定でオフにできます。
+- あなたの理由を LLM が検証するときも、同じ比べ方で説明し、この結果を引用できます。
 
 **まだ確認していないこと**
-- 新しいスクリプトが記録する対局の種類と裏ドラは、模擬データでのみ確認しました。実際のページでは確認していません。読み取れない場合は書き込まず、牌譜の保存には影響しません。
-- LLM への質問機能は、今回の変更後は模擬サービスでのみ確認しました。実際の LLM では確認していません。
+- 上の割合は、AI どうしの対局の牌譜を Mortal 298k で計算したものです。人の対局の牌譜では調べていません。
+- LLM の説明は、今回の変更後は模擬サービスでのみ確認しました。実際の LLM では確認していません。
 - Windows 10 では確認していません。国際版と日本版の雀魂でも試していません。
 
-そのほかのわかっている制限は [README](https://github.com/liberscape/whydiscard/blob/main/README.ja.md) に書いてあります。
+まだ 0.1.0 をお使いの場合は、[0.1.1 の更新内容](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)もご覧ください。LLM のキーに関するセキュリティの注意があります。そのほかのわかっている制限は [README](https://github.com/liberscape/whydiscard/blob/main/README.ja.md) に書いてあります。
 
 ### インストール
 
