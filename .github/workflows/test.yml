@@ -25,19 +25,26 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix prototype
           python -m pip install "numpy>=2" certifi
+      # 前面的没通过，后面的也照跑，一次看全（!cancelled()）
       - name: 雀魂脚本
         run: node userscript/test.js
       - name: 杠的往返
+        if: ${{ !cancelled() }}
         run: node prototype/tests/roundtrip_kan.js
       - name: 役种番符
+        if: ${{ !cancelled() }}
         run: node prototype/tests/score.js
       - name: 改牌谱
+        if: ${{ !cancelled() }}
         run: node prototype/tests/edits.js
       - name: 三人麻将的牌谱
+        if: ${{ !cancelled() }}
         run: node prototype/tests/sanma.js
       - name: 界面
+        if: ${{ !cancelled() }}
         run: node app/tests/test_web.mjs
       - name: 三语、设置、端口、组件、联网、结论检查
+        if: ${{ !cancelled() }}
         run: >-
           python -m unittest -v
           app.tests.test_i18n.对照表 app.tests.test_i18n.换语言 app.tests.test_i18n.结论检查

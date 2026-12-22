@@ -20,7 +20,7 @@
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma` | 软件本身，约 10 分钟；LLM 用模拟服务，不花钱 | 要 |
 | `cd prototype` 后 `python tests/golden.py`、`python tests/golden_sanma.py` | 四人、三人麻将的数值有没有变 | 要 |
 
-改了 `prototype/` 的算法必须先过这两个 `golden`；有意改变数值的话，请写明原因。
+每次推送到 `main` 或开 PR，GitHub 会自动跑不需要权重的那部分。它通过了不代表全部没问题，数值和分析流程只能在自己的电脑上测。改了 `prototype/` 的算法必须先过这两个 `golden`；有意改变数值的话，请写明原因。
 
 几条约定：
 - 会显示给使用者的文字，中文、英语、日语要同时写好（`app/web/i18n.json`，每条一行）。漏了测试会报出来。
@@ -49,7 +49,7 @@ Tests, run from the project root:
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma` | The app itself, about 10 minutes. Uses a simulated LLM, costs nothing | Yes |
 | `cd prototype`, then `python tests/golden.py` and `python tests/golden_sanma.py` | Whether any four-player or three-player number changed | Yes |
 
-Changes to the algorithms in `prototype/` must pass both `golden` tests. If you change the numbers on purpose, explain why.
+GitHub runs the part that needs no weights on every push to `main` and every pull request. Passing there does not cover everything: the numbers and the analysis itself can only be tested on your own computer. Changes to the algorithms in `prototype/` must pass both `golden` tests. If you change the numbers on purpose, explain why.
 
 A few rules:
 - Text shown to users must be written in Chinese, English and Japanese at the same time (`app/web/i18n.json`, one line per entry). The tests report missing ones.
@@ -78,7 +78,7 @@ Contributions are released under [AGPL-3.0-or-later](LICENSE).
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma` | ソフト本体、約10分。LLM は模擬サービスなので費用はかかりません | 必要 |
 | `cd prototype` のあと `python tests/golden.py` と `python tests/golden_sanma.py` | 四人麻雀・三人麻雀の数値が変わっていないか | 必要 |
 
-`prototype/` のアルゴリズムを変えたら二つの `golden` テストを通してください。意図して数値を変える場合は理由を書いてください。
+`main` への push とプルリクエストのたびに、重みが不要な部分を GitHub が自動で実行します。これに通っても全部が確かめられたわけではなく、数値と解析の流れは自分の PC でしかテストできません。`prototype/` のアルゴリズムを変えたら二つの `golden` テストを通してください。意図して数値を変える場合は理由を書いてください。
 
 守ってほしいこと：
 - 画面に出る文章は、中国語・英語・日本語を同時に用意します（`app/web/i18n.json`、1項目1行）。抜けがあればテストが知らせます。
