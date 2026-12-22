@@ -50,7 +50,7 @@ function replay(round, l) {
       end.dealinStep = j;
     }
   } else if (res.type == '荒牌流局' && res.delta && res.delta.length == 4) end.delta = [0, 1, 2, 3].map(r => res.delta[abs(r)]);
-  if (!res.fin) b.lizhi();                                         // 流局时最后一家的立直也成立（如四家立直）
+  if (!res.fin && res.why != 5) b.lizhi();                         // 流局时最后一家的立直也成立（如四家立直）；三家和了时宣言牌被荣和，不成立
   end.scores = res.fin ? [0, 1, 2, 3].map(r => res.fin[abs(r)]) : [0, 1, 2, 3].map(r => b.defen[b.player_id[(l + r) % 4]] + end.delta[r]);
   return {
     name: round.name, round: WIND[q.zhuangfeng] + (q.jushu + 1) + '局', honba: q.changbang,

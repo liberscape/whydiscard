@@ -43,11 +43,12 @@ jobs:
       - name: 界面
         if: ${{ !cancelled() }}
         run: node app/tests/test_web.mjs
-      - name: 三语、设置、端口、组件、联网、结论检查
+      - name: 三语、天凤牌谱、设置、端口、组件、联网、结论检查
         if: ${{ !cancelled() }}
         run: >-
           python -m unittest -v
           app.tests.test_i18n.对照表 app.tests.test_i18n.换语言 app.tests.test_i18n.结论检查
           app.tests.test_explain.设置 app.tests.test_explain.结论检查
           app.tests.test_local
+          app.tests.test_tenhou.转换 app.tests.test_tenhou.读不出来时 app.tests.test_tenhou.链接 app.tests.test_tenhou.接口
           app.tests.test_app.图标 app.tests.test_app.前几局跟着换座位

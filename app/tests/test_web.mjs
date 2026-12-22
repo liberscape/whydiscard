@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web');
 let bad = 0;
@@ -104,6 +105,13 @@ test('manual.js 第 1 巡牌河为空时隐藏 river；不列自家的和被鸣�
   assert.ok(manual.availableOps(withRivers, false).includes('river'));
   assert.deepEqual(manual.riverSlots(withRivers.table), ['下家|0|3p']);
 });
+
+// 读拖进来的文件：天凤的 .mjlog 是压缩过的，雀魂的是普通文本
+const text = '<mjloggm ver="2.3">牌谱</mjloggm>', packed = gzipSync(text);
+const refused = f => util.readLog(f, 1000).then(() => false, () => true);
+const read = [await util.readLog(new Blob([text])), await util.readLog(new Blob([packed])), await util.readLog(new Blob([])),
+  await refused(new Blob([packed.subarray(0, 12)])), await refused(new Blob([gzipSync('x'.repeat(5000))])), await refused(new Blob([gzipSync('x'.repeat(900))]))];
+test('util.readLog 普通文本和压缩的牌谱都能读，坏的、解开太大的不读', () => assert.deepEqual(read, [text, text, '', true, true, false]));
 
 console.log(bad ? `\n${bad} 项失败` : '\n前端冒烟测试全部通过');
 process.exit(bad ? 1 : 0);

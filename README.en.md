@@ -146,9 +146,10 @@ Experiments came before the app. The full results, including what failed, are in
 - Turn number, hand and drawn-tile discards, flush signs and the threat of open hands cannot be separated yet. They are all part of "position itself".
 - Most of the hard spots in the experiments came from AI self-play. For four-player games only Mortal 298k was tested; for three-player games it was mainly Hakugin.
 - **In east-only games, the numbers get less reliable toward the end.** Apart from Miai, the four-player AIs and Hakugin assume an east-south game with the South round still to come, so they underrate scores and placement. In a test with four-player east-south logs, making Mortal 298k treat South 4 as East 4 changed its first choice in 16.8% of 143 positions. The app tells you when a game is east-only.
-- Only Mahjong Soul games are supported, four-player or three-player, under the ranked-match rules and saved with the companion script. Tenhou and other platforms are not supported.
+- Mahjong Soul and Tenhou games are supported, four-player or three-player. Other platforms are not. Mahjong Soul games are handled under the ranked-match rules and must be saved with the companion script. Tenhou games follow the rules recorded in the log (red fives, open tanyao).
+- **Tenhou support is new in 0.4.0.** It was checked against 39 real logs from the Houou (Phoenix) tables (21 four-player, 18 three-player; 328 hands, 283 wins): what each player sees is consistent, the scores carry over from hand to hand, and the han, fu and yakuman all match Tenhou's own record. Tables without red fives or without open tanyao, and `.mjlog` files, were only tested with made-up logs. If a log does not open or something looks wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues). The log ID is enough; do not attach the file.
 - **Three-player support is new in 0.3.0 and has seen little real use.** It was checked against 4 three-player Mahjong Soul games published online (friendly rooms against computer players, 14 hands): everything was read completely, and the han and fu of every win matched Mahjong Soul's own record. Those games contain no exhaustive draw, though, and no three-player game has yet been saved from the actual Mahjong Soul page. If a log does not open or something looks wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues).
-- Yaku, han and fu are worked out from the hand and shown only when they match the points in the log. The exact number of ura dora needs a log saved with script 0.4.0 or later. For older logs it is inferred from the points, and from mangan up it may only be a range.
+- Yaku, han and fu are worked out from the hand and shown only when they match the points in the log. The exact number of ura dora needs a log saved with script 0.4.0 or later. For older logs it is inferred from the points, and from mangan up it may only be a range. Wins with liability payment (pao) show no han and fu.
 - The LLM's numbers are checked, but its wording can still mislead. Trust the factor chart and the test results first.
 - Not tested yet: computers running Windows 10, old CPUs without AVX2, and 125% or 150% display scaling. The installed version has only been tested with a simulated LLM service; real services have only been tried when running from source. The Mahjong Soul script has only been tried on the Chinese server, not on the international or Japanese ones.
 - The English and Japanese texts have not been checked by native speakers.
@@ -171,7 +172,9 @@ The weights are the file that holds a trained AI. Other people trained and publi
 
 ### 3. Open the sample or import your own game
 
-To start right away, click "Four-player" or "Three-player" next to "No log yet? Try the sample" on the home page. To analyze your own Mahjong Soul games you need a browser script that saves them:
+To start right away, click "Four-player" or "Three-player" next to "No log yet? Try the sample" on the home page. To analyze your own games, it depends on where you play.
+
+**Mahjong Soul** needs a browser script that saves the logs:
 
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) extension and turn on "Allow User Scripts" in the extension's details page. Without it the script does not run and shows no message.
 2. Install the script from the link under "How to save a log from Mahjong Soul" on the home page.
@@ -180,6 +183,13 @@ To start right away, click "Four-player" or "Three-player" next to "No log yet? 
 If nothing happens, see the [script notes](userscript/README.en.md).
 
 > **Account risk**: the script only reads records you open yourself, sends no extra requests to the server and does not record login information. Even so, Mahjong Soul may not approve of it, so there may be a risk to your account. Please decide for yourself whether to use it.
+
+**Tenhou** needs no script. Use either of these:
+
+- By link: open "How to open a log from Tenhou" on the home page, paste the address of the log (`https://tenhou.net/0/?log=…`) and click "Open". The app downloads that one log from Tenhou.
+- By file: drop a `.mjlog` saved by the Tenhou Windows app, or JSON exported from [tenhou.net/6](https://tenhou.net/6/), into WhyDiscard.
+
+> **Tenhou holds the copyright to its logs and forbids redistributing them** (see [Tenhou's manual](https://tenhou.net/man/), in Japanese). Please use them for review only, and do not send the files to others or post them online.
 
 ### 4. Set up an LLM (optional)
 
@@ -192,7 +202,7 @@ Uninstall it under Settings → Apps in Windows. The uninstaller asks whether to
 ## Privacy and network use
 
 - All analysis runs on your computer. There is no account, no usage tracking and no automatic update check. To look for a new version, click "Check for updates" under Settings → About.
-- The app goes online in only three cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources; when you click "Check for updates", it looks up the version number on this project's GitHub releases page once.
+- The app goes online in only four cases: when you use the LLM, it connects to the provider you entered; when you choose to install an extra component, it downloads from the official GitHub, PyTorch and Python sources; when you click "Check for updates", it looks up the version number on this project's GitHub releases page once; when you paste a Tenhou log link and click "Open", it downloads that one log from Tenhou, sending only the log ID.
 - The window uses Microsoft Edge WebView2, which is part of Windows. Microsoft decides what WebView2 itself sends. Your script manager checks this project's GitHub repository for script updates, which you can turn off in Tampermonkey.
 - Only the position, the computed numbers and what you write are sent to the LLM, never player names.
 - Your data is kept in `C:\Users\<user name>\.nazekiru`: settings, analyzed games (including the players' nicknames), weights and components. You can delete game records one by one or all at once, or turn them off in the settings.
@@ -277,4 +287,4 @@ Most of this project's code, tests, documents, icon and translations were writte
 
 This project is open source under AGPL-3.0-or-later (see [LICENSE](LICENSE)) and will always be free. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The tile faces were drawn for this project; no Mahjong Soul artwork is used.
 
-For post-game review only. It gives no advice during a game. This project is not affiliated with Mahjong Soul, Mortal or the authors of the other AIs.
+For post-game review only. It gives no advice during a game. This project is not affiliated with Mahjong Soul, Tenhou, Mortal or the authors of the other AIs.

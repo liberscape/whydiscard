@@ -1,8 +1,9 @@
 'use strict';
-// 插件保存的 majsoul-compact-1 → 内部格式（电脑麻将风格的事件，l = 本局座位，0 为亲家）
+// 插件保存的 majsoul-compact-1（天凤牌谱由 app/tenhou.py 先转成同样的写法）→ 内部格式（电脑麻将风格的事件，l = 本局座位，0 为亲家）
 // 记号：N 开局 | T 摸牌 | D 打牌(_ 摸切 * 立直) | C 吃(0)碰(1)明杠(2) | G 加杠(2)暗杠(3) | H 和 | L 途中流局 | W 荒牌流局；尾部 d... = 当前全部宝牌指示牌
 const C = require('./core'),
   { guard } = require('./common'),
+  { ruleOf } = require('./score'),
   fs = require('fs');
 const t = s => s[1] + s[0],
   ts = s => (s.match(/\d[mpsz]/g) || []).map(t),
@@ -76,10 +77,11 @@ function parseRound(line) {
       ev.push({ fulou: { l: L(+a), m } });
     } else if (o == 'G') {
       const [a, ty, tt] = k.slice(1).split(':');
-      const p = ts(tt)[0],
+      const all = ts(tt),
+        p = all[0],
         n = v(p[1]);
       let m;
-      if (ty == '3') m = p[0] + (p[0] != 'z' && n == 5 ? '5550' : String(n).repeat(4));
+      if (ty == '3') m = p[0] + (all.length == 4 ? all.map(x => x[1]).sort().reverse().join('') : p[0] != 'z' && n == 5 ? '5550' : String(n).repeat(4)); // 天凤的写全四张：可能没有赤5
       else {
         m = pon[a + p[0] + n];
         if (!m) throw Error('加杠找不到对应的碰');
@@ -111,7 +113,8 @@ function load(f) {
   if (s[0] == '{') {
     const j = JSON.parse(s);
     if (j.format != 'majsoul-compact-1') throw Error('不支持的牌谱格式: ' + j.format);
-    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: ts(String((j.ura || [])[i] || '')) })) };
+    const rule = ruleOf(j);
+    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: ts(String((j.ura || [])[i] || '')), rule })) };
   }
   return { uuid: '', names: ['', '', '', ''], rounds: s.split('\n').map(parseRound) };
 }

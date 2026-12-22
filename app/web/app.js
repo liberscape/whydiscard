@@ -1,7 +1,7 @@
 import { T, lang, setLang, LANGS } from './i18n.js';
 import { put, stored } from './store.js';
 import { tile, act, say, label, isTile } from './tiles.js';
-import { esc, signed, pct, clamp, hex, wait, notice, DEFAULTS, LAYOUT, applyThreshold, apart, contrast } from './util.js';
+import { esc, signed, pct, clamp, hex, wait, notice, readLog, DEFAULTS, LAYOUT, applyThreshold, apart, contrast } from './util.js';
 import { rowName, coldNote, soloNote, factorOne, factorMulti } from './factors.js';
 import { renderManualCard } from './manual.js';
 
@@ -51,12 +51,17 @@ async function welcome(error) {
     <p>${T('导入一份牌谱，看看哪几手值得回想，以及立直、点数、亲家、宝牌各自起了多大作用。')}</p>
     <div id="msg">${error ? notice(error) : ''}</div>
     <div id="setup"></div>
-    <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json"><b>${T('选择牌谱文件，或拖到这里')}</b><span class="quiet">${T('用本项目的雀魂脚本保存的 .json，四人、三人麻将都可以')}</span></label>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".json,.mjlog,.xml,.gz,.txt,application/json"><b>${T('选择牌谱文件，或拖到这里')}</b><span class="quiet">${T('雀魂（用本项目的脚本保存）或天凤的牌谱，四人、三人麻将都可以')}</span></label>
     <details class="howto"><summary>${T('怎么从雀魂保存牌谱')}</summary><ol>
       <li>${T('装浏览器扩展 {link}。在浏览器的扩展管理页打开它的“详细信息”，开启“允许运行用户脚本”（Edge 叫“允许用户脚本”）。不开启，脚本完全不会运行。', { link: '<a href="https://www.tampermonkey.net/" target="_blank" rel="noreferrer">Tampermonkey</a>' })}</li>
       <li>${T('点 {link}，会在默认浏览器里打开，在出现的页面点“安装”。Tampermonkey 装在别的浏览器里的话，把这个地址复制过去：{url}', { link: `<a href="majsoul_record_saver.user.js" target="_blank">${T('牌谱保存脚本')}</a>`, url: `<code>${location.origin}/majsoul_record_saver.user.js</code>` })}</li>
       <li>${T('刷新雀魂网页，顶部出现绿色提示就说明脚本在运行。之后打开一份牌谱（四人、三人都可以），会自动下载 .json，拖到上面的框里。')}</li></ol>
       <p class="note">${T('脚本只读取你自己打开的牌谱，不向服务器多发请求。雀魂官方未必认可，可能有账号风险。国服已实测；国际服和日服用同一套客户端，还没有试过。')}</p></details>
+    <details class="howto" id="tenhou"><summary>${T('怎么从天凤导入牌谱')}</summary><ol>
+      <li>${T('用链接：在天凤打开自己的牌谱，复制地址栏里的地址（{url}），贴到这里。', { url: '<code class="whole">https://tenhou.net/0/?log=…</code>' })}
+        <form class="link-row" id="link-form"><input type="text" id="link" aria-label="${T('天凤牌谱的链接')}" placeholder="${T('天凤牌谱的链接')}" autocomplete="off" spellcheck="false"><button class="ghost outlined">${T('导入')}</button></form></li>
+      <li>${T('用文件：天凤 Windows 版保存的 .mjlog，或在 {url} 导出的 JSON，拖到上面的框里。', { url: '<code>tenhou.net/6</code>' })}</li></ol>
+      <p class="note">${T('用链接时，软件会从天凤下载这一份牌谱，只在你点“导入”时下载一次，发出去的只有牌谱编号。用文件则不联网。牌谱的著作权归天凤，请只用来复盘，不要转发牌谱文件。')}</p></details>
     <p class="quiet ai-line" id="ai-line"></p>
     <div class="after" id="after"><span>${T('没有牌谱？先看示例')}${T('：')}<button class="link" id="demo">${T('四人麻将')}</button> <button class="link" id="demo3">${T('三人麻将')}</button></span><span class="quiet">${T('牌谱只在这台电脑上分析。向 LLM 提问时，才会把那一手的局面发给你自己填的服务商')}</span></div>
     <section class="past" id="past"></section>
@@ -64,6 +69,7 @@ async function welcome(error) {
   api('history').then(x => pastList(x), () => {});
   const drop = $('drop');
   $('file').onchange = e => { load([...e.target.files]); e.target.value = ''; };
+  $('link-form').onsubmit = e => { e.preventDefault(); const link = $('link').value.trim(); if (link) fromTenhou(link); };
   $('demo').onclick = () => inspect({ demo: '4p' });
   $('demo3').onclick = () => inspect({ demo: '3p' });
   for (const n of ['dragover', 'dragleave', 'drop']) drop.addEventListener(n, e => { e.preventDefault(); drop.classList.toggle('over', n === 'dragover'); });
@@ -183,15 +189,30 @@ async function load(files) {
   if (!f) return;
   if (files.some(x => WEIGHTS.test(x.name))) return wrongBox(files.filter(x => WEIGHTS.test(x.name) || SIDE.test(x.name)));
   if (f.size > 20 * 1024 ** 2) { $('msg').innerHTML = notice(T('文件太大，不像是一份牌谱。')); return; }
-  inspect({ text: await f.text() });
+  let text;
+  try { text = await readLog(f); } catch { $('msg').innerHTML = notice(T('这个文件解压不了，可能没有下载完整。')); return; }
+  inspect({ text });
+}
+/** 天凤牌谱的链接：要连一次天凤，等的时候说一声 */
+function fromTenhou(link) {
+  S.view = () => { main.innerHTML = `<div class="busy" role="status"><i></i>${T('正在从天凤下载牌谱')}</div>`; };
+  S.view();
+  inspect({ link });
 }
 for (const n of ['dragover', 'drop']) addEventListener(n, e => e.preventDefault());   // 拖到框外也不要让窗口直接打开这个文件
 
 async function inspect(source) {
+  const mine = ++page;                                                     // 下载链接要等一会儿，这期间去了别处就不再把人拽过来
   try {
     const x = await api('inspect', source);
+    if (mine !== page) return;
+    if (x.record) source = { text: x.record, me: x.seat };                 // 天凤牌谱已经转换好，后面直接用，不再下载
     if (x.setup) needAi(x, source); else pickSeat(x, source);
-  } catch (e) { welcome(e.message); }
+  } catch (e) {
+    if (mine !== page) return;
+    welcome(e.message);
+    if (source.link) { $('tenhou').open = true; $('link').value = source.link; $('link').select(); }      // 链接留着，改一下就能再试
+  }
 }
 /** 四人、三人麻将的 AI 不通用：缺了能分析这份牌谱的，先放进来再接着导入 */
 function needAi(info, source) {
@@ -205,7 +226,7 @@ function pickSeat(info, source) {
   S.pending = source;
   S.view = () => pickSeat(info, source);
   main.innerHTML = `<section class="welcome"><h1>${T('哪一位是你？')}</h1><p>${T('共 {n} 局。', { n: info.rounds })}${source.demo ? T('示例是电脑之间的对局，选谁都可以。') : ''}</p>
-      <div class="seats-pick">${info.names.map((n, i) => `<button data-seat="${i}"><small>${T('东1局坐{wind}', { wind: T('东南西北'[i] + '#风') })}</small>${esc(n || T('（没有昵称）'))}</button>`).join('')}</div>
+      <div class="seats-pick">${info.names.map((n, i) => `<button data-seat="${i}"><small>${T('东1局坐{wind}', { wind: T('东南西北'[i] + '#风') })}</small>${esc(n || T('（没有昵称）'))}${i === source.me ? `<small>${T('链接里看的是这一家')}</small>` : ''}</button>`).join('')}</div>
       <button class="link" id="back">${T('回到主页')}</button></section>`;
   $('back').onclick = () => welcome();
   main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => runAnalysis(() => api('analyses', { ...S.pending, seat: +b.dataset.seat, remember: set.remember }), info.players));

@@ -9,6 +9,15 @@ export const wait = ms => new Promise(r => setTimeout(r, ms));
 export const fmtNum = v => Number(Number(v).toFixed(2)).toString();
 
 /** 提示框：先按 URL 切段再逐段 HTML 转义，避免 URL 中的 & 被转成 &#38; 后截断链接 */
+/** 牌谱文件的内容。天凤 Windows 版的 .mjlog 是 gzip 压缩过的，先解压；太大的不像牌谱，不读完 */
+export async function readLog(file, most = 20 * 1024 ** 2) {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return file.text();
+  const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts = [];
+  let size = 0;
+  for (let r; !(r = await reader.read()).done; parts.push(r.value)) if ((size += r.value.length) > most) { reader.cancel(); throw Error('too big'); }
+  return new Blob(parts).text();
+}
 export function notice(text) {
   const s = String(text ?? ''), re = /https?:\/\/[^\s<>"'，。；！？）】》]+/g;
   let out = '', last = 0, m;

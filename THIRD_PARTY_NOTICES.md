@@ -56,4 +56,4 @@ If you choose RiichiLM or the GPU option, the app downloads these from their off
 
 ## Trademarks
 
-Mahjong Soul (雀魂) is a trademark of its owner. This project is not affiliated with or endorsed by it and contains none of its artwork.
+Mahjong Soul (雀魂) and Tenhou (天鳳) are trademarks of their owners. This project is not affiliated with or endorsed by them and contains none of their artwork. Tenhou holds the copyright to its game logs; none are included here.

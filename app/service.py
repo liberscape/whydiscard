@@ -19,14 +19,15 @@ import time
 import uuid
 from pathlib import Path
 
-from . import history, local, models
+from . import history, local, models, tenhou
 from .i18n import T, from_engine, join
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROTO = os.path.join(ROOT, 'prototype')
 DEMO = os.path.join(ROOT, 'app', 'demo', 'demo.json')
 DEMO_3P = os.path.join(ROOT, 'app', 'demo', 'sanma.json')
-FORMATS = {'majsoul-compact-1': 4, 'majsoul-compact-3p-1': 3}       # 雀魂脚本的两种格式 → 几人麻将
+FORMATS = {'majsoul-compact-1': 4, 'majsoul-compact-3p-1': 3}       # 雀魂脚本的两种格式 → 几人麻将。天凤牌谱先转成同样的格式（tenhou.py）
+UNKNOWN = T('认不出这份牌谱。支持的有：本项目的雀魂脚本保存的 .json，天凤的 .mjlog，和 tenhou.net/6 导出的 JSON。')
 PACKAGED = os.path.exists(os.path.join(ROOT, 'packaged.json'))       # 用安装包装的（packaging/build.py 会放这个文件）
 _bundled_node = os.path.join(ROOT, 'node', 'node.exe')
 if os.path.exists(_bundled_node):
@@ -155,6 +156,16 @@ def guide(players):
     return {'players': players, 'url': url, 'file': file, 'size_mb': mb, 'folder': str(models.folder())}
 
 
+def readable(text, link=False):
+    """使用者给的内容 → 软件内部的写法。雀魂脚本存的就是这种，原样返回；天凤的先转换。link：给的是天凤牌谱的链接，去取回来"""
+    try:
+        if link:
+            text = tenhou.fetch(text)
+        return tenhou.convert(text) if tenhou.looks_like(text) else text
+    except tenhou.TenhouError as e:
+        raise UserError(e.args[0]) from None
+
+
 def inspect(text):
     """导入牌谱的第一步：检查格式，取出选座位需要的信息。没有能分析它的 AI 时，界面先引导放入权重"""
     x = parse_record(text)
@@ -189,10 +200,10 @@ def parse_record(text):
     try:
         j = json.loads(text)
     except ValueError:
-        raise UserError(T('这不是有效的 JSON 文件。')) from None
+        raise UserError(T('这不是有效的 JSON 文件。') if text.lstrip()[:1] in ('{', '[') else UNKNOWN) from None
     players = FORMATS.get(j.get('format') if isinstance(j, dict) and isinstance(j.get('format'), str) else None)
     if not players:
-        raise UserError(T('暂时只支持用本项目的雀魂脚本保存的牌谱（majsoul-compact-1 或 majsoul-compact-3p-1）。'))
+        raise UserError(UNKNOWN)
     rounds, names = j.get('rounds'), j.get('names')
     if not isinstance(rounds, list) or not rounds or not all(isinstance(r, str) for r in rounds):
         raise UserError(T('牌谱里没有对局内容。'))
@@ -236,6 +247,8 @@ class Analysis:
             with self.step(T('读取牌谱并检查是否合法')) as s:
                 _progress(T('读取牌谱并检查是否合法'))
                 self._read(run, text, seat)
+                if self.tenhou:
+                    s['牌谱来源'] = T('天凤，已换成软件内部的写法')
                 s['说明'] = T('{n} 局，三家视角都没有矛盾', n=len(self.P['rounds'])) if self.players == 3 else T('{n} 局，四家视角都没有矛盾', n=len(self.P['rounds']))
             with self.step(T('载入日麻 AI')) as s:
                 _progress(T('载入日麻 AI'))
@@ -646,6 +659,10 @@ class Analysis:
     def turn(self, round_, event):
         r = self.P['rounds'][round_]
         return 1 + sum(e['type'] == 'dahai' and e['actor'] == r['id'] for e in r['ev'][:event + 1])
+
+    @functools.cached_property
+    def tenhou(self):
+        return json.loads(self.record()).get('site') == 'tenhou'
 
     @functools.cached_property
     def east(self):

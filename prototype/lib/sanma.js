@@ -5,10 +5,9 @@
 // 座位 0 是东 1 局的亲家。拔北的事件是 kita，紧接着是同一家补牌的 tsumo。
 const fs = require('fs'),
   { rng, newest, pickDealerShift, guard } = require('./common'),
-  { Util, Shoupai, rule } = (require('./edits'), require('@kobalab/majiang-core')), // 加载 edits 以启用更快的向听计算
-  { named, basic, up, LIMIT } = require('./score');
+  { Util, Shoupai } = (require('./edits'), require('@kobalab/majiang-core')), // 加载 edits 以启用更快的向听计算
+  { ruleOf, named, basic, up, LIMIT } = require('./score');
 const FORMAT = 'majsoul-compact-3p-1',
-  RULE = rule(),
   REL = ['自家', '下家', '上家'],
   WIND = '东南西北',
   START = 35000,
@@ -78,9 +77,10 @@ function parseRound(line) {
       ev.push({ type: ty == '2' ? 'daiminkan' : 'pon', actor: +a, target: +fr[ci], pai: t[ci], consumed: t.filter((_, i) => i != ci) });
     } else if (o == 'G') {
       const [a, ty, tt] = k.slice(1).split(':'),
-        t = tls(tt)[0],
+        all = tls(tt),
+        t = all[0],
         p = de(t);
-      if (ty == '3') ev.push({ type: 'ankan', actor: +a, consumed: p[0] == '5' ? [p + 'r', p, p, p] : [p, p, p, p] });
+      if (ty == '3') ev.push({ type: 'ankan', actor: +a, consumed: all.length == 4 ? all.sort((x, y) => y.length - x.length) : p[0] == '5' ? [p + 'r', p, p, p] : [p, p, p, p] }); // 天凤的写全四张：可能没有赤5
       else {
         if (!pon[a + p]) throw Error('加杠找不到对应的碰');
         ev.push({ type: 'kakan', actor: +a, pai: t, consumed: pon[a + p] });
@@ -106,7 +106,8 @@ function parseRound(line) {
 }
 function load(f) {
   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-  return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: tls((j.ura || [])[i] || '') })) };
+  const rule = ruleOf(j);
+  return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: tls((j.ura || [])[i] || ''), rule })) };
 }
 /** 界面走一步 = 一个事件；宣布立直、打出宣言牌、立直成立合起来算一步。返回每一步最后一个事件的下标 */
 function stepEnds(ev) {
@@ -465,7 +466,7 @@ function score(T, round, w, got, extra) {
   if (w.tsumo) h.splice(h.lastIndexOf(tile), 1);
   const sp = toShoupai(h, T.melds[s]);
   if (w.tsumo) sp.zimo(pai);
-  const param = Util.hule_param({ rule: RULE, zhuangfeng: 'ESWN'.indexOf(ev[0].bakaze), menfeng: (s - ev[0].oya + 3) % 3, ...cond, baopai: [], fubaopai: cond.lizhi ? [] : null });
+  const param = Util.hule_param({ rule: round.rule || ruleOf({}), zhuangfeng: 'ESWN'.indexOf(ev[0].bakaze), menfeng: (s - ev[0].oya + 3) % 3, ...cond, baopai: [], fubaopai: cond.lizhi ? [] : null });
   const r = Util.hule(sp, w.tsumo ? null : pai + '-', param);
   if (!r || !r.defen) return null;
   const want = got - extra,

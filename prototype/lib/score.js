@@ -2,7 +2,9 @@
 // 和牌的役、番、符。牌谱里只有和了哪张、点数怎么变，役种由手牌和场况算出来，再拿点数变化核对；对不上就不给。
 // 里宝牌：雀魂脚本 0.4.0 起会记下指示牌；以前的牌谱没有，从点数反推有几张，满贯以上可能只推得出一个范围
 const { Util, rule } = require('@kobalab/majiang-core');
-const RULE = rule(); // 和雀魂一致：连风雀头 4 符、没有切上满贯、有双倍役满和累计役满
+const RULE = rule(), // 和雀魂一致：连风雀头 4 符、没有切上满贯、有双倍役满和累计役满
+  /** 这份牌谱算役用的规则。天凤没有双倍役满，另有不许食断的房间，其余相同 */
+  ruleOf = j => (j.site == 'tenhou' ? rule({ 'ダブル役満あり': false, 'クイタンあり': j.kuitan !== false }) : RULE);
 const NAME = {
   立直: '立直#役',
   ダブル立直: '双立直',
@@ -90,7 +92,7 @@ function situation(ev, l, tsumo, left) {
 function score(board, round, { l, tsumo, tile, from }, got, extra) {
   const s = situation(round.ev, l, tsumo, board.shan.paishu),
     known = s.lizhi && round.ura && round.ura.length ? round.ura.slice(0, board.shan.baopai.length) : null;
-  const param = Util.hule_param({ rule: RULE, zhuangfeng: board.zhuangfeng, menfeng: l, ...s, baopai: board.shan.baopai, fubaopai: known });
+  const param = Util.hule_param({ rule: round.rule || RULE, zhuangfeng: board.zhuangfeng, menfeng: l, ...s, baopai: board.shan.baopai, fubaopai: known });
   const r = Util.hule(board.shoupai[l].clone(), tsumo ? null : tile + '_+=-'[(4 + from - l) % 4], param);
   if (!r || !r.defen) return null;
   const want = got - extra,
@@ -117,4 +119,4 @@ function scores(board, round) {
     return score(board, round, { l: at(w), tsumo: w.tsumo, tile: w.pai[1] + w.pai[0], from }, round.res.delta[w.seat], extra);
   });
 }
-module.exports = { scores, NAME, named, basic, up, LIMIT };
+module.exports = { scores, ruleOf, NAME, named, basic, up, LIMIT };

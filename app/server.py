@@ -8,7 +8,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import REPO, __version__, components, explain, history, i18n, llm, local, models, service, update
+from . import REPO, __version__, components, explain, history, i18n, llm, local, models, service, tenhou, update
 from .i18n import T
 from .service import Analysis, UserError
 
@@ -177,7 +177,19 @@ def _demo(which=None):
 
 
 def _text(q):
-    return _demo(q['demo']) if q.get('demo') else str(q.get('text', ''))
+    if q.get('demo'):
+        return _demo(q['demo'])
+    return service.readable(str(q.get('link') or q.get('text', '')), bool(q.get('link')))
+
+
+def _inspect(q):
+    text = _text(q)
+    x = service.inspect(text)
+    if q.get('link'):
+        x['seat'] = tenhou.viewpoint(str(q['link']))
+    if not q.get('demo') and text != q.get('text'):
+        x['record'] = text                 # 已经转换好的天凤牌谱，选完座位直接用它，不用再取一次
+    return x
 
 
 def _trace(id_):
@@ -207,7 +219,7 @@ GET = [
 POST = [
     (r'/api/show', lambda q: _show()),
     (r'/api/ui', _save_ui),
-    (r'/api/inspect', lambda q: service.inspect(_text(q))),
+    (r'/api/inspect', _inspect),
     (r'/api/analyses', lambda q: _add(_new(_text(q), q.get('seat'), q.get('remember')))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
