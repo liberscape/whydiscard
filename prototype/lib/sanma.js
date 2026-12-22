@@ -4,8 +4,8 @@
 // 规则：没有 2～8 万，没有吃，35000 点起，东南各 3 局，拔北算宝牌并补一张牌，指示牌 1万→9万→1万，自摸时少收一家（自摸损）。
 // 座位 0 是东 1 局的亲家。拔北的事件是 kita，紧接着是同一家补牌的 tsumo。
 const fs = require('fs'),
-  { rng, newest, pickDealerShift, guard } = require('./common'),
-  { rewind } = require('./edits'), // 同时启用更快的向听计算
+  { rng, newest, pickDealerShift, doraSwaps, numberMarks, setMarks, odd, illegal, guard } = require('./common'),
+  { rewind, roomy } = require('./edits'), // 同时启用更快的向听计算
   { Util, Shoupai } = require('@kobalab/majiang-core'),
   W = require('./flow'),
   { ruleOf, named, basic, up, LIMIT } = require('./score');
@@ -135,7 +135,8 @@ class Table {
     this.kita = [0, 0, 0];
     this.lz = [0, 0, 0];
     this.gen = [new Set(), new Set(), new Set()]; // 对每一家的现物
-    if (k.scores.reduce((a, b) => a + b) + 1000 * k.kyotaku != START * 3) throw Error('点数合计不对');
+    const total = k.scores.reduce((a, b) => a + b) + 1000 * k.kyotaku;
+    if (total != START * 3) throw Error(odd(total, 3));
     this.flip(k.dora_marker);
     this.hand.forEach(h => h && h.forEach(t => this.see(t)));
     for (const e of ev.slice(1)) this.step(e);
@@ -325,7 +326,7 @@ function discards(T) {
 function prep(round, me) {
   for (let s = 0; s < 3; s++) {
     const w = problem(view(round.ev, s), s);
-    if (w) throw Error(round.name + ' 牌谱不合法: ' + w);
+    if (w) throw illegal(round.name, w);
   }
   const v = view(round.ev, me),
     info = {},
@@ -356,8 +357,9 @@ function hand(T, s) {
   return { hand: sorted(h), drawn };
 }
 const roundName = k => WIND['ESWN'.indexOf(k.bakaze)] + k.kyoku + '局';
-function table(ev, me, more) {
+function table(ev, me, opts) {
   const T = new Table(ev, me),
+    { F, strip } = factors(ev, me, opts),
     k = ev[0],
     last = ev.at(-1);
   return {
@@ -368,7 +370,7 @@ function table(ev, me, more) {
     left: T.left,
     indicators: T.dora,
     dora: T.dora.map(t => next(de(t))),
-    strippable: factors(ev, me, more).F, // 这一手能剥离的标准要素
+    strippable: F.filter(f => strip([f])), // 这一手能剥离的标准要素
     ...hand(T, me),
     seats: REL.map((rel, r) => {
       const s = (me + r) % 3;
@@ -530,10 +532,10 @@ const flat = ev =>
     const n = (START * 3 - 1000 * k.kyotaku) / 100;
     return { scores: [0, 1, 2].map(s => (Math.floor(n / 3) + (s < n % 3 ? 1 : 0)) * 100) };
   });
-/** 挪到本场风第 1 局：亲家关系不变，只挪局数。返回 [事件, 自己的新座位] */
-function firstRound(ev, me) {
+/** 挪到本场风第 1 局：亲家关系不变，只挪局数。south：连场风也当作南（只有西入以后用）。返回 [事件, 自己的新座位] */
+function firstRound(ev, me, south) {
   const k = (4 - ev[0].kyoku) % 3;
-  return [setStart(shift(ev, k), e => ({ oya: (e.oya + k) % 3, kyoku: ((e.oya + k) % 3) + 1 })), (me + k) % 3];
+  return [setStart(shift(ev, k), e => ({ oya: (e.oya + k) % 3, kyoku: ((e.oya + k) % 3) + 1, ...(south ? { bakaze: 'S' } : {}) })), (me + k) % 3];
 }
 const unriichi = (ev, who) => ev.filter(e => !(e.actor == who && (e.type == 'reach' || e.type == 'reach_accepted')));
 /** 某家已经补过牌的拔北，各是第几个事件 */
@@ -581,76 +583,78 @@ function moreKita(ev, who, n) {
   if (n) throw Error('摸牌的次数不够，加不了这么多次拔北');
   return out;
 }
-/** 宝牌清零：换指示牌，让宝牌不在自己手里；自己的赤5换成普通5。找不到合适的指示牌时返回 null */
-function noDora(ev, me, rnd) {
-  const T = new Table(ev, me),
-    own = T.own(me),
-    has = t => own.includes(t),
-    seen = { ...T.seen };
-  ev = clone(ev);
-  const pick = () => {
-    const c = KINDS.filter(ind => {
-      const d = next(ind),
-        near = 'zm'.includes(suit(d)) ? has(d) : [-2, -1, 0, 1, 2].some(k => has(+d[0] + k + d[1]));
-      return !near && (seen[ind] || 0) < 4 && !T.dora.includes(ind) && d != 'N'; // 宝牌是北会让拔的北算双份
-    });
-    if (!c.length) return null;
-    const x = c[(rnd() * c.length) | 0];
-    seen[x] = (seen[x] || 0) + 1;
-    return x;
+/** 当作“手里没有宝牌”时的几套指示牌，规则见 common.js 的 doraSwaps。avoid：自己手里有的牌和进张 */
+function dorasOff(T, rnd, avoid) {
+  const own = [...T.hand[T.me], ...T.melds[T.me].flatMap(m => m.tiles)].map(de), // 拔出去的北另算一项
+    near = d => ('zm'.includes(suit(d)) ? own.includes(d) : [-2, -1, 0, 1, 2].some(k => own.includes(+d[0] + k + d[1])));
+  const shown = s => {
+    const n = { N: T.kita[s] };
+    for (const t of T.melds[s].flatMap(m => m.tiles)) n[de(t)] = (n[de(t)] || 0) + 1;
+    return n;
   };
-  if (!(ev[0].dora_marker = pick())) return null;
-  ev[0].tehais[me] = ev[0].tehais[me].map(de);
-  let last = null;
-  const pon = {}; // 碰之后又加杠的，加杠里写的碰也要一致
-  for (const e of ev.slice(1)) {
-    if (e.type == 'dora' && !(e.dora_marker = pick())) return null;
-    if (e.actor == me || e.target == me) {
-      if (e.type == 'pon' || e.type == 'daiminkan') last.pai = de(last.pai); // 鸣走的那张和弃牌要一致
-      if (e.pai) e.pai = de(e.pai);
-      if (e.actor == me && e.consumed) e.consumed = e.consumed.map(de);
-    }
-    if (e.type == 'pon') pon[e.actor + de(e.pai)] = [...e.consumed, e.pai];
-    if (e.type == 'kakan') e.consumed = pon[e.actor + de(e.pai)] || e.consumed;
-    if (e.type == 'dahai') last = e;
-  }
-  return ev;
+  const fit = t => !near(next(t)) && (T.seen[t] || 0) < 4 && next(t) != 'N'; // 宝牌是北会让拔的北算双份
+  return doraSwaps(T.dora, KINDS, { dora: t => next(de(t)), held: d => own.includes(d), fit, open: [0, 1, 2].filter(s => s != T.me).map(shown), avoid }, rnd);
 }
-/** 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 */
-function factors(ev, me, more = true) {
+/** 宝牌清零：指示牌换成 marks（dorasOff 给的一套），自己手里和副露里的赤5换成普通5。已经打出去的赤5 不动，理由同 core.js */
+function noDora(ev, me, marks) {
+  const T = new Table(ev, me),
+    reds = [...T.hand[me], ...T.melds[me].flatMap(m => m.tiles)].filter(t => t != de(t)),
+    plain = t => (reds.includes(t) ? de(t) : t);
+  let nth = 0;
+  return clone(ev).map(e => {
+    if (e.dora_marker) e.dora_marker = marks[nth++];
+    if (e.pai) e.pai = plain(e.pai);
+    if (e.consumed) e.consumed = e.consumed.map(plain);
+    if (e.tehais) e.tehais[me] = e.tehais[me].map(plain);
+    return e;
+  });
+}
+/** 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数。几个开关同 edits.js */
+function factors(ev, me, { flow = true, threat = true, since6 = true } = {}) {
   const k = ev[0],
     T = new Table(ev, me),
     l = (me - k.oya + 3) % 3,
     rel = s => REL[(s - me + 3) % 3],
-    rs = [0, 1, 2].filter(s => s != me && T.lz[s]);
+    rs = [0, 1, 2].filter(s => s != me && T.lz[s]),
+    who = since6 ? threats(T) : rs;
   const F = rs.map(s => rel(s) + '立直');
   if (k.scores.some(x => Math.abs(x - START) >= 3000)) F.push('点数状况');
-  if (k.bakaze != 'E' && k.kyoku > 1) F.push('接近终局');
-  // 换亲家时，新亲家不能是自己或立直家；自己的新旧自风都不能是手牌或副露里的对子/刻子/杠
+  const west = 'WN'.includes(k.bakaze); // 西入以后当作南 1 局，理由同 edits.js
+  if (west ? since6 : k.bakaze == 'S' && k.kyoku > 1) F.push('接近终局');
+  // 换亲家时，新亲家不能是自己或在进攻的家；自己的新旧自风都不能是手牌或副露里的对子/刻子/杠
   const own = [...T.hand[me], ...T.melds[me].flatMap(m => m.tiles)];
-  const k1 = pickDealerShift(3, l, rs, k.oya, w => count(own, 'ESW'[w % 3]) >= 2);
+  const k1 = pickDealerShift(3, l, who, k.oya, w => count(own, 'ESW'[w % 3]) >= 2);
   if (k1) {
     if (l == 0) F.push('自己是亲家');
     else if (rs.includes(k.oya)) F.push('立直家是亲家');
+    else if (threat && who.includes(k.oya)) F.push('副露家是亲家');
   }
-  if (T.dora.some(t => own.some(x => de(x) == next(de(t)))) || own.some(t => t != de(t))) F.push('手里的宝牌');
+  const gold = T.dora.some(t => own.some(x => de(x) == next(de(t)))) || own.some(t => t != de(t));
+  if (gold) F.push('手里的宝牌');
   if (pulled(ev, me).length) F.push('自己拔的北');
   if (rs.some(s => pulled(ev, s).length)) F.push('立直家拔的北');
-  const extra = more ? W.flow(ev, me, 3, ...hold(T), rel) : { F: [], turn: null }; // 总是排在最后，同 edits.js
+  const [mine, need] = hold(T),
+    extra = flow ? W.flow(ev, me, 3, mine, need, rel) : { F: [], turn: null, adds: [] }; // 总是排在最后，同 edits.js
   F.push(...extra.F);
+  const swaps = gold ? roomy(dorasOff(T, rng(5), [...mine, ...need]), t => (T.seen[t] || 0) + extra.adds.filter(x => x == t).length) : [],
+    bare = swaps.length ? noDora(ev, me, swaps[0]) : null,
+    windy = west && [...own, ...T.melds.flat().flatMap(m => m.tiles)].some(t => 'SW'.includes(t));
   const strip = S => {
     let m = ev,
       id = me;
-    if (S.includes('手里的宝牌') && !(m = noDora(m, me, rng(5)))) return null;
+    const plain = S.includes('手里的宝牌');
+    if ((plain && !bare) || (windy && S.includes('接近终局'))) return null;
+    if (plain) m = numberMarks(clone(bare));
     for (const s of rs) if (S.includes(rel(s) + '立直')) m = unriichi(m, s);
     if (S.includes('自己拔的北') && !(m = fewerKita(m, me, me))) return null;
     if (S.includes('立直家拔的北'))
       for (const s of rs) if (!(m = fewerKita(m, s, me))) return null;
     if (extra.F.some(f => S.includes(f)) && !(m = extra.strip(m, S))) return null;
     if (S.includes('点数状况')) m = flat(m);
-    if (S.includes('自己是亲家') || S.includes('立直家是亲家')) [m, id] = [shift(m, k1), (id + k1) % 3];
-    if (S.includes('接近终局')) [m, id] = firstRound(m, id);
-    return problem(m, id) ? null : wrap(m, id);
+    if (S.some(f => f.endsWith('是亲家'))) [m, id] = [shift(m, k1), (id + k1) % 3];
+    if (S.includes('接近终局')) [m, id] = firstRound(m, id, west);
+    if (problem(m, id)) return null;
+    return plain ? setMarks(wrap(m, id), swaps) : wrap(m, id);
   };
   return { F, strip, ...(extra.turn ? { turn: extra.turn } : {}) };
 }
@@ -788,4 +792,4 @@ function apply(ev, me, edits) {
   if (w) throw Error('改出来的牌谱不合法：' + w);
   return wrap(m, id);
 }
-module.exports = { hold, FORMAT, load, parseRound, prep, replay, table, factors, apply, safer, view, wrap, scores, discards, Table };
+module.exports = { hold, FORMAT, load, parseRound, prep, replay, table, factors, apply, safer, view, wrap, scores, discards, next, Table };

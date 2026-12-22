@@ -344,12 +344,18 @@ function loadRound(r) {
   return S.rounds[r];
 }
 
+/** 每次要跳转时领一个号：等牌谱那一局取来的时候，使用者可能又点了别处、换了牌谱或离开了这一页，那就不能再跳。返回“还算不算数” */
+let going = 0;
+function claim() {
+  const mine = ++going, o = S.analysis;
+  return () => mine === going && S.analysis === o && !!$('board');
+}
 async function go(round, step, pick = 0) {
-  const o = S.analysis;
-  round = Math.max(0, Math.min(o.rounds.length - 1, round));
+  const still = claim();
+  round = Math.max(0, Math.min(S.analysis.rounds.length - 1, round));
   let rd;
-  try { rd = await loadRound(round); } catch (e) { $('detail').innerHTML = notice(e.message); return; }
-  if (S.analysis !== o || !$('board')) return;                           // 已经换了牌谱或离开了这一页
+  try { rd = await loadRound(round); } catch (e) { if (still()) $('detail').innerHTML = notice(e.message); return; }
+  if (!still()) return;
   S.pos = { round, step: Math.max(0, Math.min(rd.steps.length, step)) };
   S.pick = Math.max(0, Math.min(pick, decsAt(S.pos.round, S.pos.step).length - 1));
   sessionStorage.setItem('pos', `${S.pos.round},${S.pos.step}`);
@@ -365,15 +371,17 @@ async function stepBy(dir) {
   const { round, step } = S.pos, rd = S.rd[round];
   let s = step + dir;
   while (s > 0 && s < rd.steps.length && kindAt(rd, s) === 'kaigang') s += dir;      // 翻宝牌并进相邻的一步
-  if (s < 0) { if (round > 0) { const p = await loadRound(round - 1); go(round - 1, p.steps.length); } return; }
+  if (s < 0) { if (round > 0) go(round - 1, Infinity); return; }                      // 上一局的最后一步
   if (s > rd.steps.length) { if (round < S.analysis.rounds.length - 1) go(round + 1, 0); else stopPlay(); return; }
   go(round, s);
 }
 
 async function turnBy(dir) {
-  const { round, step } = S.pos;
-  for (let r = round; r >= 0 && r < S.analysis.rounds.length; r += dir) {
-    const rd = await loadRound(r);
+  const { round, step } = S.pos, still = claim(), n = S.analysis.rounds.length;
+  for (let r = round; r >= 0 && r < n; r += dir) {
+    let rd;
+    try { rd = await loadRound(r); } catch (e) { if (still()) $('detail').innerHTML = notice(e.message); return; }
+    if (!still()) return;
     for (let s = r === round ? step + dir : dir > 0 ? 0 : rd.steps.length - 1; s >= 0 && s < rd.steps.length; s += dir)
       if (ownTurn(rd.steps[s].what)) return go(r, s);
   }
@@ -1237,7 +1245,8 @@ const redo = () => { const { id, players } = S.analysis; closeSettings(); runAna
 function flowRedo() {
   const box = $('flow-redo'), was = S.analysis?.opts;
   if (!box) return;
-  box.innerHTML = `<p class="note">${T('上面两项对以后分析的牌谱有效。')}</p>${was && (was.flow !== set.flow || was.threat !== set.threat) ? `<p class="edit-row"><button class="primary" id="flow-again">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
+  const old = was && !was.since6;
+  box.innerHTML = `<p class="note">${T('上面两项对以后分析的牌谱有效。')}${old ? T('正在看的这份是用以前的版本分析的，重新分析才会用上后来改进的算法。') : ''}</p>${was && (old || was.flow !== set.flow || was.threat !== set.threat) ? `<p class="edit-row"><button class="primary" id="flow-again">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
   if ($('flow-again')) $('flow-again').onclick = redo;
 }
 /** data-k 的控件改了就记下；一页里可以有好几个 */

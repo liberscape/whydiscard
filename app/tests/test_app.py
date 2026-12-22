@@ -613,7 +613,7 @@ class 拆开副露和巡目(unittest.TestCase):
     def test_关掉以后和以前一样(self):
         b = Analysis(self.text, 2, flow=False, threat=False)
         self.addCleanup(b.close)
-        self.assertEqual((b.opts, self.a.opts), ({'flow': False, 'threat': False}, {'flow': True, 'threat': True}))
+        self.assertEqual((b.opts, self.a.opts), ({'flow': False, 'threat': False, 'since6': True}, {'flow': True, 'threat': True, 'since6': True}))
         self.assertTrue(all(b._info(k)[1] for k in b.V))              # 只剩有人立直的手
         self.assertEqual(set(b.V), {k for k in self.a.V if self.a._info(k)[1]})
         d = b.detail(*self.AT)
@@ -639,16 +639,44 @@ class 拆开副露和巡目(unittest.TestCase):
             detail = b.detail(*at)
             b.close()
             x = history.load(b.id)
-            self.assertEqual(x.pop('opts'), {'flow': False, 'threat': False})
+            self.assertEqual(x.pop('opts'), {'flow': False, 'threat': False, 'since6': True})
             with mock.patch.object(models, 'engine', lambda e: self.fail('回看时不该载入 AI')):
                 c = Analysis(x['record'], x['seat'], saved=x)
             self.addCleanup(c.close)
-            self.assertEqual(json.dumps(c.overview(), default=float), json.dumps(one, default=float))
+            self.assertEqual(c.opts, {'flow': False, 'threat': False, 'since6': False})
+            self.assertEqual(json.dumps({**c.overview(), 'opts': one['opts']}, default=float), json.dumps(one, default=float))
             self.assertEqual(json.dumps(c.detail(*at), default=float), json.dumps(detail, default=float))
             c.close()
             d = Analysis(self.text, 2, remember=True)                 # 新存的记得当时开着
             d.close()
-            self.assertEqual(history.load(d.id)['opts'], {'flow': True, 'threat': True})
+            self.assertEqual(history.load(d.id)['opts'], {'flow': True, 'threat': True, 'since6': True})
+
+    def test_后来修正过拆法的手(self):
+        """以前的表里多一项，现在认为不能单独拆：那个 AI 还在就重算；不在了就照原样留着，不能变成“找不到 AI”"""
+        from app import history
+        home = tempfile.TemporaryDirectory(prefix='nazekiru-history-')
+        self.addCleanup(home.cleanup)
+        with _home(home.name):
+            a = Analysis(self.text, 2, remember=True)
+            a.close()
+            x = history.load(a.id)
+            k = next(f'{r},{e}' for r, e in a.V)
+            t = x['tables'][k][0]
+            old = {**t, 'shapley': {**t['shapley'], '接近终局#旧': .7}, 'single': {**t['single'], '接近终局#旧': .7}, 'combos': [*t['combos'], *(v - .7 for v in t['combos'])], 'base': t['base'] - .7}
+            x['tables'][k][0] = old
+            at = tuple(map(int, k.split(',')))
+            b = Analysis(x['record'], x['seat'], saved=json.loads(json.dumps(x)))
+            self.addCleanup(b.close)
+            self.assertTrue(b.wait(120))
+            self.assertEqual(set(b.T[at][0]['shapley']), set(t['shapley']))
+            x['ais'][0].update(id='不存在了', file='Z:/nothing.pth')
+            c = Analysis(x['record'], x['seat'], saved=x)
+            self.addCleanup(c.close)
+            f = c.detail(*at)['factors']
+            self.assertEqual(c.factor_status()['left'], 0)
+            self.assertIn('接近终局#旧', [i['name'] for i in f['items']])
+            self.assertAlmostEqual(f['base'] + sum(i['value'] for i in f['items']), f['total'], 4)
+            self.assertEqual(len(f['combos']), 2 * len(t['combos']))
 
     def test_改条件重跑里的两种新改动(self):
         c = self.a.detail(*self.AT)['candidates']
@@ -677,9 +705,9 @@ class 拆开副露和巡目(unittest.TestCase):
             c.close()
             return x
         o = post('/api/analyses', {'demo': True, 'seat': 2, 'flow': False, 'threat': False})
-        self.assertEqual(o['opts'], {'flow': False, 'threat': False})
-        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {'flow': True, 'threat': False})['opts'], {'flow': True, 'threat': False})
-        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {})['opts'], {'flow': True, 'threat': True})      # 不写就是开着
+        self.assertEqual(o['opts'], {'flow': False, 'threat': False, 'since6': True})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {'flow': True, 'threat': False})['opts'], {'flow': True, 'threat': False, 'since6': True})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {})['opts'], {'flow': True, 'threat': True, 'since6': True})      # 不写就是开着
 
 
 class _Broken:
@@ -747,10 +775,10 @@ class 出错也不能停(unittest.TestCase):
         a, run = self.a, service.load()
         key = next(k for k in a.decisions if k not in a.V and not a._after_reach(*k) and k not in a.extra)
         acts = list(a.decisions[key]['q'])[:2]
-        with mock.patch.object(run, 'node', side_effect=run.NodeError('Error: 点数合计不对')):
+        with mock.patch.object(run, 'node', side_effect=run.NodeError('Error: 轮次不对')):
             with self.assertRaises(UserError) as c:
                 a.compare(*key, *acts)
-            self.assertEqual(c.exception.args[0], '点数合计不对')
+            self.assertEqual(c.exception.args[0], '轮次不对')
         with mock.patch.object(run, 'node', side_effect=run.NodeError('', missing=True)), self.assertRaises(UserError) as c:
             a.compare(*key, *acts)
         self.assertIn('Node', c.exception.args[0])
@@ -1360,6 +1388,72 @@ class 安全与回归(unittest.TestCase):
         self.assertEqual(run.ended(rd, 1, q), 43)
         rd2 = {**rd, 'result': {'type': '途中流局', 'why': 2, 'seat': 0}}
         self.assertEqual(run.ended(rd2, 1, q), 45)
+
+    def test_能吃的牌被别家碰走(self):
+        """碰优先，看不出喊没喊吃，不当作“没有鸣牌”；没有人碰、自己也没吃，才是没有鸣牌"""
+        run = service.engine()
+        hide = ['?'] * 13
+        ev = [{'type': 'start_game', 'names': [*'abcd']},
+              {'type': 'start_kyoku', 'bakaze': 'E', 'dora_marker': '1p', 'kyoku': 1, 'honba': 0, 'kyotaku': 0, 'oya': 0, 'scores': [25000] * 4,
+               'tehais': [hide, ['4m', '5m', '1p', '4p', '7p', '1s', '4s', '7s', 'E', 'S', 'W', 'N', 'P'], hide, hide]},
+              {'type': 'tsumo', 'actor': 0, 'pai': '?'}, {'type': 'dahai', 'actor': 0, 'pai': '3m', 'tsumogiri': False}]
+        after = lambda *es: run.candidates({'rounds': [{'id': 1, 'ev': [*ev, *es]}]})
+        pon = [{'type': 'pon', 'actor': 2, 'target': 0, 'pai': '3m', 'consumed': ['3m', '3m']}, {'type': 'dahai', 'actor': 2, 'pai': '9m', 'tsumogiri': False}]
+        draw = [{'type': 'tsumo', 'actor': 1, 'pai': 'P'}]
+        self.assertEqual([d['event'] for d in after(*pon)], [])
+        got = after(*draw)
+        self.assertEqual((got[0]['event'], got[0]['actual']), (3, run.ACT.index('pass') if 'pass' in run.ACT else 45))
+        can = lambda **k: mock.Mock(**{x: False for x in ('can_chi', 'can_pon', 'can_daiminkan', 'can_ron_agari')} | k)
+        self.assertEqual([run.beaten([*ev, *pon], 3, 1, c) for c in (can(can_chi=True), can(can_chi=True, can_ron_agari=True), can(can_pon=True))], [True, False, False])
+
+    def test_有一项剥离不了时只少那一项(self):
+        run = service.load()
+        nan = float('nan')
+        F = ['甲', '乙', '丙']
+        whole = run.table([8., 7, 6, 5, 4, 3, 2, 1], .1, F)
+        self.assertNotIn('skipped', whole)
+        t = run.table([8., 7, nan, nan, 4, 3, nan, nan], .1, F)         # 去掉乙就做不了
+        self.assertEqual((t['skipped'], list(t['shapley']), t['combos'], t['total'], t['base']), (['乙'], ['甲', '丙'], [8., 7., 4., 3.], 8., 3.))
+        self.assertAlmostEqual(sum(t['shapley'].values()) + t['base'], t['total'])
+        t = run.table([8., 7, 6, nan, 4, 3, 2, nan], .1, F)              # 甲乙一起去掉才做不了：只少一项
+        self.assertEqual((len(t['skipped']), len(t['shapley'])), (1, 2))
+        self.assertIsNone(run.table([nan, 1.], .1, ['甲']))
+        self.assertIsNone(run.table([1., nan], .1, ['甲']))
+        m = {'acts': ['x', 'y'], 'mean': [[1., 0.], [None, 0.], [3., 0.], [None, 0.]], 'first': [[1., 0.]]}
+        self.assertEqual(run.pair_table(m, 'x', 'y', ['甲', '乙'])['skipped'], ['甲'])
+
+    def test_去掉宝牌时每种等价写法各用一套指示牌(self):
+        import numpy as np
+        service.engine()
+        import mortal_net
+        seen = []
+
+        class _Stub:
+            players = 4
+            def logits_final(self, js):
+                seen.append([[e['dora_marker'] for e in j['ev'] if 'dora_marker' in e] for j in js])
+                return np.zeros((len(js), 46))
+
+        ev = [{'type': 'start_kyoku', 'dora_marker': 'E', 'tehais': [['5mr']]}, {'type': 'dora', 'dora_marker': 'S'}]
+        mortal_net.scores([{'id': 0, 'ev': ev, 'marks': [['P', 'F'], ['W', 'N'], ['C', 'P']]}, {'id': 0, 'ev': ev}], _Stub())
+        self.assertEqual([x[0] for x in seen], [['P', 'F'], ['W', 'N'], ['C', 'P']] * 2)
+        self.assertEqual([x[1] for x in seen], [['E', 'S']] * 6)
+        self.assertEqual(ev[0]['dora_marker'], 'E')
+
+    def test_起始点数不标准的友人场(self):
+        for path, n, extra in ((service.DEMO, 4, 5000), (service.DEMO_3P, 3, 10000)):
+            j = json.loads(read(path))
+            for i, r in enumerate(j['rounds']):
+                head, rest = r.split(' ', 1)
+                p = head.split('|')
+                p[4] = ','.join(str(int(x) + extra) for x in p[4].split(','))
+                j['rounds'][i] = '|'.join(p) + ' ' + rest
+            with self.subTest(n), self.assertRaises(UserError) as c:
+                Analysis(json.dumps(j), 0)
+            why = c.exception.args[0]
+            self.assertRegex(why, f'^起始点数不是 {25000 if n == 4 else 35000} 的对局暂不支持')
+            self.assertIn(str(120000 if n == 4 else 135000), why)
+            self.assertNotRegex(why.to('en') + why.to('en'), '[一-鿿]')
 
     def test_red_fallback关闭时不顶替赤5(self):
         import numpy as np

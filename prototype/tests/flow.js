@@ -33,7 +33,7 @@ function order(ev, n) {
 }
 const river = (ev, s) => ev.filter(e => e.type == 'dahai' && e.actor == s).map(e => e.pai).join(' ');
 
-/** 一手：ev 从 start_kyoku 起，names 是各相对座位的叫法；factors(more) 是这一手的要素，at(剥离结果) 取出事件 */
+/** 一手：ev 从 start_kyoku 起，names 是各相对座位的叫法；factors(flow) 是这一手的要素，at(剥离结果) 取出事件 */
 function one(o, ev, me, n, names, factors, at, [own, tiles]) {
   const old = factors(false), now = factors(true), extra = now.F.slice(old.F.length);
   o.hands++;
@@ -60,9 +60,16 @@ function one(o, ev, me, n, names, factors, at, [own, tiles]) {
       if (X.length == 1 && river(e, s) != river(ev, s)) say('那一家打的牌变了');
     }
     o.turns += X.includes('巡目');
+    // 连宝牌一起去掉时，几套指示牌都得放得下：补打的牌、别的指示牌加起来，同一种不能超过 4 张
+    const d = now.F.includes('手里的宝牌') && now.strip([...X, '手里的宝牌']);
+    for (const ms of (d && d.marks) || []) {
+      const left = [...ms], x = at(d).map(y => (y.dora_marker ? { ...y, dora_marker: left.shift() } : y));
+      if (left.length || !W.sound(ev, x, me, n)) say('去掉宝牌：指示牌放不下');
+      o.marks++;
+    }
   }
 }
-const fresh = () => ({ hands: 0, tried: 0, skipped: 0, calls: 0, turns: 0, bad: {} });
+const fresh = () => ({ hands: 0, tried: 0, skipped: 0, calls: 0, turns: 0, marks: 0, bad: {} });
 
 // ---------- 四人 ----------
 const four = fresh(), log = fs.readFileSync(path.join(__dirname, 'data', 'selfplay.jsonl'), 'utf8').split('\n').filter(Boolean);
@@ -73,7 +80,7 @@ for (const ln of log) for (const rd of JSON.parse(ln).log) {
     if (!(m.zimo && m.zimo.l == l) || i % 3) return; // 每三手取一手，够多了
     const v = C.view(ev, l, i), j = toMjai(v, l);
     if (C.seatPlayer(C.M.Player, v, l).shoupai.lizhi) return;
-    one(four, j.ev.slice(1), j.id, 4, E.REL, more => E.factors(v, l, more), r => r.ev.slice(1), E.hold(C.seatPlayer(C.M.Player, v, l)));
+    one(four, j.ev.slice(1), j.id, 4, E.REL, flow => E.factors(v, l, { flow }), r => r.ev.slice(1), E.hold(C.seatPlayer(C.M.Player, v, l)));
     const { F, turn } = E.factors(v, l);
     if (!shown && turn && F.some(f => /副露$/.test(f))) shown = { v, l, turn, who: F.find(f => /副露$/.test(f)).slice(0, 2) };
     const rs = C.riichiSeats(v, l).length, t = E.threats(v, l);
@@ -81,7 +88,7 @@ for (const ln of log) for (const rd of JSON.parse(ln).log) {
   });
 }
 ck('四人：剥离副露和巡目，别的都不变', four.bad, {});
-ck('四人：试得够多', [four.hands > 1000, four.calls > 100, four.turns > 100, four.skipped < four.tried / 50, open3 > 5], [true, true, true, true, true]);
+ck('四人：试得够多', [four.hands > 1000, four.calls > 100, four.turns > 100, four.skipped < four.tried / 50, open3 > 5, four.marks > 500], Array(6).fill(true));
 
 // ---------- 自由改动 ----------
 {
@@ -101,7 +108,7 @@ for (const f of [path.join(__dirname, '../../app/demo/sanma.json'), ...process.a
   if (!i || e.type != 'tsumo' || e.actor != me) return;
   const v = S.view(r.ev.slice(0, i + 1), me);
   if (v.some(x => x.type == 'reach' && x.actor == me)) return;
-  one(three, v, me, 3, ['自家', '下家', '上家'], more => S.factors(v, me, more), x => x.ev.slice(1), S.hold(new S.Table(v, me)));
+  one(three, v, me, 3, ['自家', '下家', '上家'], flow => S.factors(v, me, { flow }), x => x.ev.slice(1), S.hold(new S.Table(v, me)));
 });
 ck('三人：剥离副露和巡目，别的都不变', three.bad, {});
 ck('三人：试得够多', [three.hands > 200, three.calls > 0, three.turns > 20, three.skipped < three.tried / 20], [true, true, true, true]);

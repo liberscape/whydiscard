@@ -10,57 +10,55 @@ SHA-256: `{sha256}`
 
 ### {version} 更新了什么
 
-**要素表现在能单独拆出“某家副露”和“巡目”了，四人、三人都有。** 以前这两项混在“局面本身”里，看不出来。**从旧版升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。
+**“手里的宝牌”算得更准了，另外修好了一批问题。** 以前分析过的牌谱要重新分析，才会用上新的算法。**从旧版升级**：关掉软件，直接运行新的安装包。设置、分析过的牌谱和权重都会保留。
 
-**新拆出来的两项**
-- **某家副露**：那家如果没有鸣过牌、打出的牌不变，AI 会怎么选。副露两组以上才单独算一项，每家分开算。
-- **巡目**：如果现在还早几巡，手牌、进张和每张牌的安全程度都不变，AI 会怎么选。第 9 巡以后才算，图下面会写明是第几巡和第几巡比。
-- 有人立直的难局里，以前有 42% 找不到立直以外的明显要素，现在是 27%。
+**“手里的宝牌”改了算法，数字会和以前不一样**
+- **不再牵连别家。** 以前去掉你手里的宝牌时，有时会让别家亮出来的副露里宝牌变多或变少。你手里有宝牌的难局，大约每 5 手有 1 手是这样，没有人立直时更常见。受影响的手里，数值有一半差 0.35 以上，一成差 1.3 以上。现在别家的宝牌数保证不变。
+- 做不到这一点时（例如宝牌就在别家的副露里），这一项不再单独列出，图下面会写明。你手里有宝牌的难局，大约每 40 手有 1 手。
+- 只有赤五、没有别的宝牌时，以前会多换一张不相干的宝牌指示牌，现在不会了。
+- 已经打出去、被别家碰走的赤五，不再算作“手里的宝牌”。
+- 换宝牌指示牌本身带来的误差也小了，最大的从 3 以上降到 0.4。计算时间不变。
+- “合计”不变。因为各项要重新分摊，同一手里的其他要素也会跟着变一点。
 
-**攻防难局变多了**
-- 没有人立直、但有一家副露三组以上时，现在也会自动拆解，并显示每张牌的危险度，还会算“这张牌如果是那家的现物”。
+**新增和改正的要素**
+- **副露家是亲家**：没有人立直，而副露三组以上的那家正好是亲家时，会多出这一项。它的影响一般很小，至少现在能直接看到。它跟着设置里的“副露三组以上也算攻防难局”一起开关。提问时也能检验“因为副露的那家是亲家”这样的理由。
+- **西入以后的“接近终局”**：现在是和南 1 局比。以前是和西 1 局比，而西 1 局本身就可能是最后一局，量不出什么。你手里有南、西，或者有人亮出南、西的刻子时，这一项不单独列。
+- “自己是亲家”“立直家是亲家”换亲家时，不再把副露三组以上的那家换成新的亲家。
+- 有一项拆不了时，只少那一项。以前整张要素表都会没有。同时用几个 AI 时，某个 AI 少的那一项显示成“—”。
 
-**数字会和以前不一样**
-- 重新分析同一份牌谱时，合计不变，但原来的各项会重新分摊，一般只差 0.3 以内。
-- 以前分析过的牌谱照原样保留，不会重算。想看新的两项，打开那份牌谱，在“设置 → 失误、对比与时间轴”里点“用新的设置重新分析这份牌谱”。
-- 要素表的计算时间大约是以前的 1.8 倍（三人 1.5 倍）。用 Mortal 或 Hakugin 时感觉不大，用 Miai、Akochan 这类慢的 AI 时会明显变久。
+**以前分析过的牌谱**
+- 照原样保留。只有个别手例外：那时拆出来的要素，现在认为拆不干净的，打开时会自动重算那一手。当时用的 AI 已经不在了，就继续显示原来的结果。
+- 想用新的算法，打开那份牌谱，在“设置 → 失误、对比与时间轴”里点“用新的设置重新分析这份牌谱”。那里会写明正在看的这份是不是用以前的版本分析的。
 
-**可以关掉**
-- “设置 → 失误、对比与时间轴”里多了两个开关：“拆开副露和巡目”“副露三组以上也算攻防难局”。都关掉就和 0.4.0 一样。它们对以后分析的牌谱有效。
-
-**提问和自己改条件**
-- 现在可以检验“因为他副露了三组”“因为已经到了后半巡”这样的理由，LLM 能用两种新的改法：去掉某家的副露、当作早几巡。
-- 在“设置 → 高级”里打开了“改条件重跑”的，也能选这两种。
-
-**很少碰到的小改动**
-- 右边一栏拖得很窄时，要素表上方的“支持……”不再挤成一列字，下面也不再多出横向滚动条。
-- 设置里的“这张牌的危险起了多大作用”，说明改成“对方的现物”，因为对方可能是副露的那家。
-- 英文、日文设置页里“要素表”的标题改成了和说明书一致的叫法。
+**修好的问题**
+- 连着点时间轴上的两局，有时会停在先点的那一局。现在总是停在最后点的地方。
+- Windows 里显示网页的组件 WebView2 装了却启动不了时，以前只有一个空白窗口。现在会自动改用浏览器打开，并说明原因。
+- 天凤的 JSON 牌谱（tenhou.net/6 导出的）：不能食断的房间，以前按可以食断来算役。`.mjlog` 和链接没有这个问题。
+- 起始点数改过的友人场，以前只说“点数合计不对”。现在会说明这种对局不支持。
+- 你能吃的牌被别家碰走或杠走时，以前记成“你选了不鸣”。其实看不出你有没有喊，现在不列为一次选择。很少见，所以选择的总数可能少一两次。
 
 **已知的问题**
 - “某家副露”量的是“鸣过牌”的全部影响，没有再分成速度、打点和役种。去掉副露以后，亮出来的牌就看不见了，个别字牌的安全程度、进张的剩余张数会差一两张。
-- 少数手找不到干净的拆法，这时没有“某家副露”或“巡目”这一项。
 - 大明杠、加杠之后打出的那张牌，别家决定鸣不鸣时，AI 还没有算上刚翻开的新宝牌。
 - 天凤对局结束时场上还剩下的立直棒会加给第一名，软件显示的点数没有加。
 - 大三元、大四喜包牌的那一局，算不出役种和番数，会写明“和牌谱里的对不上”。点数变化是对的。
-- Windows 里显示网页的组件 WebView2 装了却启动不了时，软件只有一个空白窗口，没有提示。这时可以在命令行里用 `WhyDiscard.exe --browser` 改用浏览器打开。
 - 用 Miai 分析时，它的数值整体偏大，个别很小的影响也可能被标成明显。
 - 其他已知的限制写在 [README](https://github.com/liberscape/whydiscard#readme) 里。
 
 **验证到什么程度**
-- 用 AI 自我对局里的 1238 个四人难局、419 个三人难局试过：只用单项结果相加，预测含有这两项的组合里 AI 是进攻还是防守，四人对 95.5%（5992 种组合），三人对 96.7%（3387 种）。当作它们没有影响，是 83.7% 和 88.1%。换一种拆法，影响明显的手里方向一致的在 94% 以上。
-- 逐手核对过约 1.5 万手：除了上面写的一两张，手牌、进张和安全程度都没有被改坏。
-- 在全新的 Windows 11 里测过全新安装和从 0.4.0 升级，并在没有装过 Python 的 Windows 11 里实际装了一次 PyTorch 运行环境（CPU 版）。
+- 用 AI 自我对局里的 1638 个四人难局复查过：去掉“手里的宝牌”以后，别家的宝牌数没有一手改变。和“把所有能换的指示牌都算一遍取平均”相比，76 手里一半差 0.03 以内，九成差 0.07 以内。
+- 在全新的 Windows 11 里测过全新安装和从 0.5.0 升级，也测过故意把 WebView2 弄坏以后会不会改用浏览器。还在没有装过 Python 的 Windows 11 里实际装了一次 PyTorch 运行环境（CPU 版）。
 
 **还没有验证的**
-- 上面的数字都来自 AI 自我对局，没有用真人的牌谱统计过。这批对局里副露偏多，真人牌谱里“没有人立直的难局”会更少。
+- 上面的数字都来自 AI 自我对局，没有用真人的牌谱统计过。
+- 使用者电脑上真正坏掉的 WebView2，我们没有遇到过。西入、不能食断的房间、改过起始点数的友人场，都只用合成的牌谱测过。
 - 向 LLM 提问的部分只用模拟服务测过，没有用真实的 LLM 重新测。
 - 显卡版的 PyTorch 运行环境，这次没有重新装过。
 - 没有在 Windows 10 上测过。雀魂的国际服和日服没有试过，也还没有在雀魂网页里实际保存过三人牌谱。天凤 Windows 版实际存下的 `.mjlog` 文件也还没有试过。
 
 拆得不合理的手，请到 [Issues](https://github.com/liberscape/whydiscard/issues) 告诉我们是哪一局第几巡、你觉得哪一项不对。
 
-从更早的版本升级的，请也看一下 [0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0)（支持天凤牌谱）、[0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2)（修好一批界面问题）、[0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1)（要素表更准，部分牌谱要重新导入）、[0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻将）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素表的比法变了）和 [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（关于 LLM key 的安全提醒）的说明。
+从更早的版本升级的，请也看一下 [0.5.0](https://github.com/liberscape/whydiscard/releases/tag/v0.5.0)（单独拆出“某家副露”和“巡目”）、[0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0)（支持天凤牌谱）、[0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2)（修好一批界面问题）、[0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1)（要素表更准，部分牌谱要重新导入）、[0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻将）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素表的比法变了）和 [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（关于 LLM key 的安全提醒）的说明。
 
 ### 安装
 
@@ -87,57 +85,55 @@ Other AIs tell you what to discard. This one tells you why. A **post-game** revi
 
 ### What changed in {version}
 
-**The factor chart can now separate each player's calls and the turn count, in four-player and three-player games.** Until now both were hidden inside "position itself". **To upgrade**, close the app and run the new installer. Your settings, analyzed games and weights are kept.
+**"Dora in hand" is measured more accurately, and a number of problems are fixed.** Games you analyzed before must be analyzed again to use the new method. **To upgrade**, close the app and run the new installer. Your settings, analyzed games and weights are kept.
 
-**The two new factors**
-- **Someone's calls** (for example "Shimocha's calls"): what the AI would choose if that player had never called and their discards were the same. It becomes a separate factor from two calls on, for each player.
-- **Turn count**: what the AI would choose a few turns earlier, with the same hand, the same ukeire and the same safety for every tile. It is used from turn 9 on, and a note below the chart says which two turns are compared.
-- Among push/fold spots with a riichi on the table, 42% used to show no clear factor besides the riichi. Now it is 27%.
+**"Dora in hand" uses a new method, so numbers will differ from before**
+- **Other players are no longer affected.** Removing the dora from your hand could also add or remove dora in the open calls of other players. Among hard spots where you held dora, this happened in about 1 of 5, and more often when nobody was in riichi. Half of the affected values were off by more than 0.35, and a tenth by more than 1.3. Now the dora of the other players never change.
+- When this is impossible (for example, the dora is also in another player's calls), the factor is no longer listed, and a note below the chart says so. Among hard spots where you hold dora, this happens in about 1 of 40.
+- When your only dora were red fives, the app also changed an unrelated dora indicator. It no longer does.
+- A red five that you discarded and another player called no longer counts as "dora in hand".
+- The error that comes from replacing the indicator is smaller too: the largest one dropped from over 3 to 0.4. It takes no more time to compute.
+- The total stays the same. Because it is divided again, the other factors of the same decision also change a little.
 
-**More push/fold spots**
-- When nobody is in riichi but one player has three or more calls, the decision is now broken down automatically too. The app shows how dangerous each tile is and checks "what if this tile were genbutsu against that player".
+**New and corrected factors**
+- **Calling player's dealer status**: appears when nobody is in riichi and the player with three or more calls is the dealer. Its effect is usually small, but now you can see that for yourself. It is switched on and off together with "Three or more calls also count as push/fold" in the settings. You can also ask about reasons such as "because the player with the calls is the dealer".
+- **"Endgame timing" in the West round** is now compared with South 1. It used to be compared with West 1, which can itself be the last round, so it showed almost nothing. The factor is left out when you hold South or West tiles, or when someone has an open triplet of them.
+- For "Dealer status" and "Riichi player's dealer status", the player with three or more calls is no longer picked as the new dealer.
+- When one factor cannot be separated, only that factor is missing. Before, the whole chart was missing. When you use several AIs, a factor missing for one of them is shown as "—".
 
-**Some numbers will differ from before**
-- If you analyze the same log again, the total stays the same, but it is divided among more factors. The old factors usually change by less than 0.3.
-- Games you analyzed before are kept as they were and are not recomputed. To see the new factors, open the game and click "Re-analyze this log with the new settings" under Settings → Mistakes, comparison and timeline.
-- Factor charts take about 1.8 times as long to compute (1.5 times for three-player games). You will hardly notice with Mortal or Hakugin, but slow AIs such as Miai and Akochan take noticeably longer.
+**Games you analyzed before**
+- They are kept as they were, with one exception: a few decisions contain a factor that we now know cannot be separated cleanly. These are recomputed when you open the game. If the AI used at the time is gone, the old result stays.
+- To use the new method, open the game and click "Re-analyze this log with the new settings" under Settings → Mistakes, comparison and timeline. The same place tells you whether the game you are viewing was analyzed by an earlier version.
 
-**You can turn them off**
-- There are two new switches under Settings → Mistakes, comparison and timeline: "Separate out calls and turn count" and "Three or more calls also count as push/fold". With both off, the app works as it did in 0.4.0. They apply to logs you analyze from then on.
-
-**Questions and your own changes**
-- You can now test reasons such as "because he had three calls" or "because it was late in the hand". The LLM can use two new changes: removing a player's calls, and making it a few turns earlier.
-- If you have turned on "Change conditions and rerun" under Settings → Advanced, you can use the same two changes there.
-
-**Small changes you will rarely notice**
-- When the right column is very narrow, the labels above the factor chart are no longer squeezed into a thin column, and there is no extra horizontal scroll bar.
-- The description of "How much the tile's danger mattered" in the settings now says "the opponent", because it may be the player with the calls.
-- The heading of the factor chart section in the English and Japanese settings now uses the same name as the README.
+**Fixed**
+- Clicking two rounds on the timeline in quick succession sometimes ended at the first one. Now it always ends at the last place you clicked.
+- If WebView2, the Windows component that displays the window, was installed but could not start, the app showed only an empty window. Now it opens in your browser and tells you why.
+- Tenhou JSON logs (exported from tenhou.net/6): in rooms without open tanyao, yaku were worked out as if it were allowed. `.mjlog` files and links did not have this problem.
+- For friendly games with custom starting points, the app only said that the total points were wrong. Now it says that such games are not supported.
+- When another player took a tile with pon or kan that you could have used for chi, this was recorded as you choosing not to call. The log does not show whether you tried, so it no longer counts as one of your decisions. This is rare, but the number of decisions may drop by one or two.
 
 **Known issues**
 - "Someone's calls" measures the whole effect of having called. It is not divided further into speed, value and yaku. Once the calls are removed, the tiles in them are no longer visible, so the safety of a few honor tiles and the number of tiles left to draw can differ by one or two.
-- In a few decisions there is no clean way to separate these, and "someone's calls" or "turn count" does not appear.
 - After an open kan or an added kan, when other players decide whether to call the next discard, the AI does not yet count the newly revealed dora.
 - Riichi sticks left on the table at the end of a game go to first place on Tenhou. The scores shown in the app do not include them.
 - In a round where a player is liable for Big Three Dragons or Big Four Winds (pao), the yaku and han cannot be worked out, and the app says that they do not match the log. The change in points is correct.
-- If WebView2, the Windows component that displays the window, is installed but cannot start, the app shows only an empty window without any message. In that case, run `WhyDiscard.exe --browser` from the command line to use your browser instead.
 - Miai's values are larger overall, so when you use it, a few very small effects may be marked as clear.
 - Other known limits are listed in the [README](https://github.com/liberscape/whydiscard/blob/main/README.en.md).
 
 **What has been checked**
-- On 1238 four-player and 419 three-player hard spots from AI self-play, adding up single-factor results predicted whether the AI pushes or folds in combinations that include the new factors: 95.5% correct for four players (5992 combinations) and 96.7% for three (3387). Assuming they have no effect gives 83.7% and 88.1%. With a different way of separating them, the direction agreed at least 94% of the time where the effect was clear.
-- About 15,000 decisions were checked one by one. Apart from the one or two tiles mentioned above, the hand, the ukeire and the safety of the tiles were not altered.
-- A new installation and an upgrade from 0.4.0, each on a clean Windows 11. On a clean Windows 11 without Python, the PyTorch runtime (CPU version) was also downloaded and installed.
+- On 1638 four-player hard spots from AI self-play, removing the dora from your hand never changed the dora of another player. Compared with averaging over every indicator that could be used, half of 76 decisions differed by less than 0.03 and 90% by less than 0.07.
+- A new installation and an upgrade from 0.5.0, each on a clean Windows 11, and the switch to the browser after WebView2 was broken on purpose. On a clean Windows 11 without Python, the PyTorch runtime (CPU version) was also downloaded and installed.
 
 **Not verified yet**
-- All the figures above come from AI self-play, not from games between people. Players called often in those games, so logs of real games will contain fewer push/fold spots without a riichi.
+- All the figures above come from AI self-play, not from games between people.
+- We have not come across a WebView2 that is really broken on someone's computer. The West round, rooms without open tanyao and friendly games with custom starting points were only tested with made-up logs.
 - The LLM feature was tested only with a simulated service, not with a real LLM.
 - The GPU version of the PyTorch runtime was not installed again for this release.
 - The app has not been tested on Windows 10. The Mahjong Soul script has not been tried on the international or Japanese servers, and no three-player game has yet been saved from the actual Mahjong Soul page. `.mjlog` files actually saved by the Tenhou Windows app have not been tried either.
 
 If a breakdown looks wrong, please open an [issue](https://github.com/liberscape/whydiscard/issues) and tell us the round, the turn and which factor seems off.
 
-If you are upgrading from an earlier version, please also read the notes for [0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0) (Tenhou logs), [0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2) (many interface fixes), [0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1) (more accurate factor charts; some logs need to be imported again), [0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0) (three-player mahjong), [0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0), which changed how the factor chart compares things, and [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1), which include a security notice about your LLM key.
+If you are upgrading from an earlier version, please also read the notes for [0.5.0](https://github.com/liberscape/whydiscard/releases/tag/v0.5.0) (calls and turn count as separate factors), [0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0) (Tenhou logs), [0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2) (many interface fixes), [0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1) (more accurate factor charts; some logs need to be imported again), [0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0) (three-player mahjong), [0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0), which changed how the factor chart compares things, and [0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1), which include a security notice about your LLM key.
 
 ### Installation
 
@@ -164,57 +160,55 @@ If you are upgrading from an earlier version, please also read the notes for [0.
 
 ### {version} の変更点
 
-**要素グラフで「○○の副露」と「巡目の深さ」を分けて見られるようになりました。四人麻雀にも三人麻雀にも対応しています。** これまでは「局面そのもの」に混ざっていて見えませんでした。**以前の版からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。
+**「手牌のドラ」をより正確に測れるようになり、いくつかの問題も直しました。** 以前に解析した牌譜で新しい計算を使うには、もう一度解析してください。**以前の版からの更新**：ソフトを閉じて、新しいインストーラーをそのまま実行してください。設定、解析した牌譜、重みは残ります。
 
-**新しい二つの要素**
-- **○○の副露**（「下家の副露」など）：その人が一度も鳴かず、捨て牌は同じだったら AI がどう選ぶかを見ます。二副露以上で、一人ずつ別の要素になります。
-- **巡目の深さ**：手牌、受け入れ、各牌の安全度は同じで、数巡早かったら AI がどう選ぶかを見ます。9 巡目以降が対象で、何巡目と何巡目を比べたかを図の下に書きます。
-- リーチがある難所のうち、リーチ以外にはっきりした要素が見つからないものは、以前の 42% から 27% に減りました。
+**「手牌のドラ」の計算方法を変えたため、数値が以前と変わります**
+- **他家に影響しなくなりました。** これまでは、自分の手牌からドラを除くと、他家がさらしている副露のドラまで増えたり減ったりすることがありました。手牌にドラがある難所のおよそ 5 回に 1 回で、リーチのない場面で特によく起きました。その場合、数値のずれは半分が 0.35 以上、1 割が 1.3 以上でした。今は他家のドラの枚数は必ず元のままです。
+- それができない場面（ドラが他家の副露にもあるときなど）では、この要素を表示せず、図の下に明記します。手牌にドラがある難所のおよそ 40 回に 1 回です。
+- ドラが赤五だけのときに、関係のないドラ表示牌まで替えていたのを直しました。
+- 自分が切って他家に鳴かれた赤五は、「手牌のドラ」に数えなくなりました。
+- ドラ表示牌を替えること自体による誤差も小さくなり、最大で 3 以上あったものが 0.4 になりました。計算時間は変わりません。
+- 合計は変わりません。配分し直すため、同じ場面のほかの要素も少し変わります。
 
-**押し引きの難所が増えます**
-- リーチがなくても、三副露以上の人がいるときは自動で分解します。各牌の危険度を表示し、「この牌がその人の現物だったら」も計算します。
+**新しい要素と、直した要素**
+- **副露者の親番**：リーチがなく、三副露以上の人が親のときに加わります。影響はたいてい小さいのですが、それを自分の目で確かめられます。設定の「3 副露以上も押し引きの難所に含める」と一緒にオン・オフされます。質問では「副露している人が親だから」といった理由も検証できます。
+- **西入後の「終局の近さ」**：南1局と比べるようになりました。以前は西1局と比べていましたが、西1局そのものが最後の局になりうるため、ほとんど差が出ませんでした。自分の手牌に南や西があるとき、誰かが南や西の刻子をさらしているときは、この要素を表示しません。
+- 「自分の親番」「リーチ者の親番」で親を入れ替えるとき、三副露以上の人を新しい親にしなくなりました。
+- 分けられない要素が一つあっても、欠けるのはその要素だけになりました。以前は要素グラフ全体が表示されませんでした。複数の AI を使っているとき、ある AI だけに欠けている要素は「—」と表示します。
 
-**数値が以前と変わります**
-- 同じ牌譜を解析し直すと、合計は変わりませんが、以前からある要素の数値は配分し直されます。差はたいてい 0.3 以内です。
-- 以前に解析した牌譜はそのまま残り、計算し直しません。新しい要素を見るには、その牌譜を開き、「設定 → ミス・比較・タイムライン」の「新しい設定でこの牌譜を解析し直す」を押してください。
-- 要素グラフの計算時間は以前の約 1.8 倍です（三人麻雀は約 1.5 倍）。Mortal や Hakugin ではあまり気になりませんが、Miai や Akochan のような遅い AI でははっきり長くなります。
+**以前に解析した牌譜**
+- そのまま残ります。例外は、当時は分けていたものの、今はきれいに分けられないとわかった要素を含む一部の場面で、牌譜を開いたときに計算し直します。当時の AI がもうない場合は、元の結果を表示します。
+- 新しい計算を使うには、その牌譜を開き、「設定 → ミス・比較・タイムライン」の「新しい設定でこの牌譜を解析し直す」を押してください。表示中の牌譜が以前のバージョンで解析したものかどうかも、そこでわかります。
 
-**オフにできます**
-- 「設定 → ミス・比較・タイムライン」に「副露と巡目を分ける」「3 副露以上も押し引きの難所に含める」の二つのスイッチを加えました。両方オフにすると 0.4.0 と同じ動作になります。変更後に解析する牌譜から有効です。
-
-**質問と条件の変更**
-- 「三副露されていたから」「もう終盤だったから」といった理由を検証できるようになりました。LLM は、副露をなくす、数巡早かったことにする、という二つの変更を使えます。
-- 「設定 → 詳細」で「条件を変えて再計算」をオンにしている場合は、そこでも同じ二つを選べます。
-
-**めったに気付かない小さな変更**
-- 右側の欄をとても狭くしたとき、要素グラフの上の「…を支持」が細い一列に押し込まれることと、余分な横スクロールバーが出ることがなくなりました。
-- 設定の「その牌の危険がどれだけ影響したか」の説明を「相手の現物」に変えました。相手が副露した人の場合もあるためです。
-- 英語版と日本語版の設定で、要素グラフの見出しを README と同じ呼び方にしました。
+**直した問題**
+- タイムラインで二つの局を続けてクリックすると、先にクリックした局で止まることがありました。今は必ず最後にクリックした場所になります。
+- 画面の表示に使う Windows の部品 WebView2 が、入っているのに起動できない場合、空白のウィンドウだけが表示されていました。今は自動でブラウザに切り替え、理由も知らせます。
+- 天鳳の JSON 牌譜（tenhou.net/6 で書き出したもの）で、喰いタンなしの卓でも、喰いタンありとして役を計算していました。`.mjlog` とリンクにはこの問題はありません。
+- 開始時の持ち点を変えた友人戦では、点数の合計が合わないとだけ表示していました。今は対応していないことを伝えます。
+- 自分がチーできる牌を他家がポンやカンしたとき、「鳴かないことを選んだ」と記録していました。実際に声をかけたかどうかは牌譜からわからないため、選択として数えなくなりました。まれなことですが、選択の回数が 1〜2 回減ることがあります。
 
 **わかっている問題**
 - 「○○の副露」は、鳴いたことの影響全体を測ったもので、速度・打点・役には分けていません。副露を除くと、さらした牌が見えなくなるため、一部の字牌の安全度や、受け入れの残り枚数が 1〜2 枚ずれることがあります。
-- きれいに分ける方法が見つからない場面が少しあります。そのときは「○○の副露」や「巡目の深さ」は表示されません。
 - 大明槓・加槓のあとに切られた牌を鳴くかどうかの判断では、めくられたばかりの新ドラを AI がまだ数えていません。
 - 対局終了時に場に残ったリーチ棒は、天鳳では 1 位のものになりますが、本ソフトの点数には含まれていません。
 - 大三元・大四喜の責任払い（包）があった局では、役と翻数を計算できず、牌譜と一致しないと表示します。点数の増減は正しく表示されます。
-- 画面の表示に使う Windows の部品 WebView2 が、入っているのに起動できない場合、空白のウィンドウだけが表示され、何も知らせません。そのときは、コマンドラインで `WhyDiscard.exe --browser` を実行すると、ブラウザで開けます。
 - Miai は数値が全体に大きいため、ごく小さな影響が「はっきりしている」と表示されることがあります。
 - そのほかのわかっている制限は [README](https://github.com/liberscape/whydiscard/blob/main/README.ja.md) に書いてあります。
 
 **確認したこと**
-- AI の自己対局から選んだ四人麻雀の難所 1238、三人麻雀の難所 419 で試しました。要素を一つずつ除いた結果を足すだけで、新しい要素を含む組み合わせで AI が押すか引くかを、四人麻雀で 95.5%（5992 通り）、三人麻雀で 96.7%（3387 通り）当てられました。影響がないとみなした場合は 83.7% と 88.1% です。影響がはっきりしている場面では、分け方を変えても 94% 以上で方向が一致しました。
-- 約 1 万 5000 の場面を一つずつ確認しました。上に書いた 1〜2 枚のずれを除き、手牌、受け入れ、安全度は変わっていません。
-- まっさらな Windows 11 で、新規インストールと 0.4.0 からの更新を確認しました。Python の入っていない Windows 11 で、PyTorch 実行環境（CPU 版）も実際に入れました。
+- AI の自己対局から選んだ四人麻雀の難所 1638 で、自分の手牌からドラを除いても、他家のドラの枚数が変わる場面は一つもありませんでした。使えるドラ表示牌をすべて計算して平均した場合と比べると、76 の場面のうち半分は差が 0.03 以内、9 割は 0.07 以内でした。
+- まっさらな Windows 11 で、新規インストールと 0.5.0 からの更新、WebView2 をわざと壊したときにブラウザへ切り替わることを確認しました。Python の入っていない Windows 11 で、PyTorch 実行環境（CPU 版）も実際に入れました。
 
 **まだ確認していないこと**
-- 上の数値はすべて AI の自己対局のもので、人の対局の牌譜では集計していません。この自己対局は鳴きが多いため、実際の牌譜では「リーチのない難所」はもっと少なくなります。
+- 上の数値はすべて AI の自己対局のもので、人の対局の牌譜では集計していません。
+- 利用者の PC で本当に壊れた WebView2 では試せていません。西入、喰いタンなしの卓、持ち点を変えた友人戦は、作り物の牌譜でしか試していません。
 - LLM への質問機能は模擬サービスでのみ確認しました。実際の LLM では確認していません。
 - GPU 版の PyTorch 実行環境は、今回は入れ直していません。
 - Windows 10 では確認していません。国際版と日本版の雀魂でも試していません。雀魂のページから三人麻雀の牌譜を実際に保存したことも、天鳳の Windows 版で実際に保存した `.mjlog` ファイルを試したこともまだありません。
 
 おかしな分け方を見つけたら、[Issues](https://github.com/liberscape/whydiscard/issues) で、何局の何巡目か、どの要素がおかしいと思うかを知らせてください。
 
-以前の版から更新する場合は、[0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0)（天鳳の牌譜に対応）、[0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2)（画面まわりの修正）、[0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1)（要素グラフがより正確に。一部の牌譜は読み込み直しが必要）、[0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻雀）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素グラフの比べ方の変更）、[0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（LLM のキーに関するセキュリティの注意）の更新内容もご覧ください。
+以前の版から更新する場合は、[0.5.0](https://github.com/liberscape/whydiscard/releases/tag/v0.5.0)（副露と巡目を別の要素に）、[0.4.0](https://github.com/liberscape/whydiscard/releases/tag/v0.4.0)（天鳳の牌譜に対応）、[0.3.2](https://github.com/liberscape/whydiscard/releases/tag/v0.3.2)（画面まわりの修正）、[0.3.1](https://github.com/liberscape/whydiscard/releases/tag/v0.3.1)（要素グラフがより正確に。一部の牌譜は読み込み直しが必要）、[0.3.0](https://github.com/liberscape/whydiscard/releases/tag/v0.3.0)（三人麻雀）、[0.2.0](https://github.com/liberscape/whydiscard/releases/tag/v0.2.0)（要素グラフの比べ方の変更）、[0.1.1](https://github.com/liberscape/whydiscard/releases/tag/v0.1.1)（LLM のキーに関するセキュリティの注意）の更新内容もご覧ください。
 
 ### インストール
 

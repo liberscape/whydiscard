@@ -5,7 +5,7 @@ const C = require('./core'),
   { toMjai, T } = require('./mjai'),
   W = require('./flow'),
   { nm } = require('./render'),
-  { rng, newest, pickDealerShift } = require('./common');
+  { rng, newest, pickDealerShift, numberMarks, setMarks } = require('./common');
 const REL = ['自家', '下家', '对面', '上家'];
 const IN = x => {
   const z = { E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' };
@@ -64,12 +64,13 @@ function shiftSeats(j, k) {
     }),
   };
 }
-const shiftRound = (j, k) =>
+const shiftRound = (j, k, south) =>
   sk(shiftSeats(j, k), e => {
     e.oya = (e.oya + k) % 4;
     e.kyoku = e.oya + 1;
+    if (south) e.bakaze = 'S';
     return e;
-  }); // 亲家关系不变，只挪局数
+  }); // 亲家关系不变，只挪局数。south：连场风也当作南（只有西入以后用）
 const flat = j =>
   sk(j, e => {
     const a = (100000 - 1000 * e.kyotaku) / 4;
@@ -86,51 +87,67 @@ function hold(p) {
 /** 在 mjai 事件上改：f(从 start_kyoku 起的事件) → 事件或 null */
 const onEvents = (j, f) => (ev => ev && { id: j.id, ev: [j.ev[0], ...ev] })(f(j.ev.slice(1)));
 // ---- 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 ----
-// more：要不要连“某家副露”和“巡目”一起算（设置里能关）。它们总是排在最后，所以不算它们的结果就是前面那几种组合
-function factors(v, l, more = true) {
+// flow：要不要连“某家副露”和“巡目”一起算（设置里能关）。它们总是排在最后，所以不算它们的结果就是前面那几种组合
+// threat：没有人立直时，副露三组以上的那家是亲家，要不要算（也跟着设置走）
+// since6：0.6.0 起才有的拆法。以前存下来的记录里没有它们，回看时关掉，要素才对得上
+function factors(v, l, { flow = true, threat = true, since6 = true } = {}) {
   const q = v[0].qipai,
-    rs = C.riichiSeats(v, l).map(x => x[0]);
+    rs = C.riichiSeats(v, l).map(x => x[0]),
+    who = since6 ? threats(v, l) : rs;
   const p = C.seatPlayer(M.Player, v, l),
     B = p.shoupai._bingpai;
   const F = rs.map(s => REL[(s - l + 4) % 4] + '立直');
   if (q.defen.some(x => Math.abs(x - 25000) >= 3000)) F.push('点数状况');
-  if (q.zhuangfeng >= 1 && q.jushu >= 1) F.push('接近终局');
-  // 换亲家时，新亲家不能是自己或立直家，且自己新旧自风都不能是手牌或副露里的对子/刻子/杠（否则凭空多/少役牌）
+  // 西入以后每一局都可能是最后一局，挪到西 1 局等于没挪，要当作南 1 局
+  const west = q.zhuangfeng > 1;
+  if (west ? since6 : q.zhuangfeng == 1 && q.jushu >= 1) F.push('接近终局');
+  // 换亲家时，新亲家不能是自己或在进攻的家，且自己新旧自风都不能是手牌或副露里的对子/刻子/杠（否则凭空多/少役牌）
   const windCount = w =>
     B.z[w + 1] +
     p.shoupai._fulou.filter(f => f[0] == 'z' && f[1] == String(w + 1)).reduce((n, f) => n + (f.match(/\d/g) || []).length, 0);
-  const k1 = pickDealerShift(4, l, rs, 0, w => windCount(w) >= 2);
+  const k1 = pickDealerShift(4, l, who, 0, w => windCount(w) >= 2);
   if (k1) {
     if (l == 0) F.push('自己是亲家');
     else if (rs.includes(0)) F.push('立直家是亲家');
+    else if (threat && who.includes(0)) F.push('副露家是亲家');
   }
   const ds = p.shan.baopai.map(b => C.idx(M.Shan.zhenbaopai(b)));
   const meldTiles = p.shoupai._fulou.flatMap(f => (f.match(/\d/g) || []).map(d => C.idx(f[0] + d)));
   const own = t => B['mpsz'[(t / 9) | 0]][(t % 9) + 1] || meldTiles.includes(t);
-  if (ds.some(own) || B.m[0] || B.p[0] || B.s[0] || p.shoupai._fulou.some(m => /0/.test(m))) F.push('手里的宝牌');
-  const j0 = more && toMjai(v, l),
-    extra = more ? W.flow(j0.ev.slice(1), j0.id, 4, ...hold(p), s => REL[(s - j0.id + 4) % 4]) : { F: [], turn: null };
+  const gold = ds.some(own) || B.m[0] || B.p[0] || B.s[0] || p.shoupai._fulou.some(m => /0/.test(m));
+  if (gold) F.push('手里的宝牌');
+  const [mine, need] = hold(p),
+    j0 = flow && toMjai(v, l),
+    extra = flow ? W.flow(j0.ev.slice(1), j0.id, 4, mine, need, s => REL[(s - j0.id + 4) % 4]) : { F: [], turn: null, adds: [] };
   F.push(...extra.F);
+  const seen = C.seenCount(v, l),
+    swaps = gold ? roomy(C.doraSwaps(v, l, rng(5), [...mine, ...need].map(IN)), t => seen[C.idx(t)] + extra.adds.filter(x => IN(x) == t).length) : [],
+    bare = swaps.length ? C.noDora(v, l, swaps[0]) : null;
+  // 换场风会让南、西的役牌变样：自己手里有，或者有人亮出来了，就不能这样换
+  const windy = west && (windCount(1) || windCount(2) || [0, 1, 2, 3].some(k => p.model.shoupai[k]._fulou.some(f => /^z[23]/.test(f))));
   const strip = S => {
-    let m = v;
-    if (S.includes('手里的宝牌')) {
-      m = C.noDora(m, l, rng(5));
-      if (!m) return null;
-    }
-    m = C.clone(m);
+    const plain = S.includes('手里的宝牌');
+    if ((plain && !bare) || (windy && S.includes('接近终局'))) return null;
+    const m = C.clone(plain ? bare : v);
     for (const s of rs)
       if (S.includes(REL[(s - l + 4) % 4] + '立直'))
         for (const e of m) if (e.dapai && e.dapai.l == s) e.dapai.p = e.dapai.p.replace('*', '');
     if (C.ok(m, l)) return null;
     let j = toMjai(m, l);
+    if (plain) numberMarks(j.ev);
     if (extra.F.some(f => S.includes(f)) && !(j = onEvents(j, ev => extra.strip(ev, S)))) return null;
     if (S.includes('点数状况')) j = flat(j);
-    if (S.includes('自己是亲家') || S.includes('立直家是亲家')) j = shiftSeats(j, k1);
-    if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4);
-    return j;
+    if (S.some(f => f.endsWith('是亲家'))) j = shiftSeats(j, k1);
+    if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4, west);
+    return plain ? setMarks(j, swaps.map(w => w.map(T))) : j;
   };
   return { F, strip, ...(extra.turn ? { turn: extra.turn } : {}) };
 }
+/** 去掉副露时会补打几张牌：留下和它们放在一起也不会超过 4 张的那几套指示牌。一套也不剩就照原样，由 buildCombos 去取舍 */
+const roomy = (swaps, used) => {
+  const ok = swaps.filter(w => w.every(t => used(t) < 4));
+  return ok.length ? ok : swaps;
+};
 // ---- 自由改动：给 LLM 用的接口。edits 为数组，牌用 mjai 写法（3m 5pr E S W N P F C）----
 //  {op:'river', who:'对面', index:3, to:'3p'}   把某家牌河第 index 张(0起,含被鸣走的)换成 to
 //  {op:'hand', from:'8s', to:'6s'}             换掉自己手里的一张（优先改最近摸到的）
@@ -308,4 +325,4 @@ function safer(v, l, tile, keep, most = 3) {
   }
   return { who: who.map(k => REL[(k - l + 4) % 4]), all };
 }
-module.exports = { factors, apply, rewind, hold, threats, danger, safer, newest, REL, rng };
+module.exports = { factors, apply, rewind, hold, roomy, threats, danger, safer, newest, REL, rng };

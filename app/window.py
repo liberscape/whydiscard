@@ -5,6 +5,9 @@ Microsoft Edge WebView2）。所以页面、接口、雀魂脚本的安装地址
 """
 import os
 import sys
+import threading
+import time
+import webbrowser
 
 from . import i18n, local, server
 
@@ -128,7 +131,9 @@ def let_requests_through():
 
     def on_webview_ready(self, sender, args):
         ready(self, sender, args)
-        if args.IsSuccess:
+        if not args.IsSuccess:
+            _broken.set()                  # pywebview 只写一行日志，留下一个空白窗口
+        else:
             try:
                 sender.CoreWebView2.RemoveWebResourceRequestedFilter('*', edgechromium.CoreWebView2WebResourceContext.All)
             except Exception:              # 以后的 pywebview 不再挂拦截时，没有东西可去掉
@@ -137,13 +142,28 @@ def let_requests_through():
     edgechromium.EdgeChrome.on_webview_ready = on_webview_ready
 
 
+_broken = threading.Event()                # WebView2 自己报告起不来
+BLANK_AFTER = 30                           # 它什么也不说时，窗口出来以后等页面多少秒。慢的电脑第一次打开要十几秒
+
+
+def close_if_blank(window, blank):
+    """WebView2 装着却起不来时，窗口里一直是空白的，使用者不知道怎么办。发现以后关掉窗口，让调用方改用浏览器"""
+    end = time.monotonic() + BLANK_AFTER
+    while time.monotonic() < end and not _broken.is_set():
+        if server.ASKED.wait(.25):
+            return
+    if not server.WINDOW['closing']:       # 使用者自己先关了，就照常退出
+        blank.append(True)
+        window.destroy()
+
+
 def opening():
     """开始接受请求之前调用：窗口马上就出来，这时又双击一次的话，让那一个直接退出"""
     server.WINDOW['show'] = lambda: True
 
 
 def run(url, lang, debug=False):
-    """打开窗口，直到用户关掉它才返回"""
+    """打开窗口，直到用户关掉它才返回。返回 False：窗口里开不出页面，已经关掉了，调用方要改用浏览器"""
     import webview
     own_taskbar_button()
     if sys.platform == 'win32':
@@ -156,10 +176,23 @@ def run(url, lang, debug=False):
         say('为何切'), url, js_api=bridge, width=1180, height=820, min_size=(760, 560),
         background_color='#141715' if dark_theme() else '#f6f7f5', text_select=True, zoomable=True,
         localization={'windows.fileFilter.allFiles': say('所有文件')})
+    blank = []
     bridge._window.events.shown += lambda: sharp_icon(bridge._window)
+    bridge._window.events.shown += lambda: threading.Thread(target=close_if_blank, args=(bridge._window, blank), daemon=True).start()
     server.WINDOW['show'] = lambda: bring_to_front(bridge._window)
     bridge._window.events.closing += lambda: server.WINDOW.update(show=None, closing=True)
-    webview.start(
-        private_mode=False,                                        # 以前的版本把界面设置存在这里，第一次打开时要读出来搬走（web/store.js）
-        storage_path=str(local.home() / 'webview'),
-        icon=ICON if os.path.exists(ICON) else None, debug=debug)
+    try:
+        webview.start(
+            private_mode=False,                                    # 以前的版本把界面设置存在这里，第一次打开时要读出来搬走（web/store.js）
+            storage_path=str(local.home() / 'webview'),
+            icon=ICON if os.path.exists(ICON) else None, debug=debug)
+    except Exception:
+        if server.ASKED.is_set():                                  # 页面已经出来过，是别的问题
+            raise
+        return False
+    return not blank
+
+
+def instead(url):
+    """窗口开不出来、改用浏览器之后：又双击一次图标，就在浏览器里再打开一次"""
+    server.WINDOW.update(show=lambda: webbrowser.open(url), closing=False)

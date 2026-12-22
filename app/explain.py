@@ -25,7 +25,7 @@ ACTIONS = {k: T(v) for k, v in {'reach': '立直', 'chi_low': '吃', 'chi_mid': 
 _key = lambda x: re.sub(r'\s', '', str(x)).lower()
 # LLM 用三种语言中任一种写的牌名、座位、要素名，都能读回内部写法
 _TILES = {_key(v.to(c)): k for k, v in TILE_NAMES.items() for c in LANGS} | {'東': 'E', '發': 'F', '赤五万': '5mr', '赤五饼': '5pr', '赤五索': '5sr'}
-_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '下家副露', '对面副露', '上家副露', '巡目', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '手里的宝牌', '自己拔的北', '立直家拔的北')}
+_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '下家副露', '对面副露', '上家副露', '巡目', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '副露家是亲家', '手里的宝牌', '自己拔的北', '立直家拔的北')}
 
 
 def tile_name(t):
@@ -155,7 +155,8 @@ def build_facts(d, indexed, a=None, b=None):
                         **({'未能单独剥离的要素': [T(x) for x in f['skipped']]} if f.get('skipped') else {}),
                         '含立直的局面' if riichi else '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
                         '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
-                                **({'比的是': T('第 {a} 巡和早 {n} 巡的第 {b} 巡', a=f['turn'][0], b=f['turn'][1], n=f['turn'][0] - f['turn'][1])} if x['name'] == '巡目' and f.get('turn') else {}),
+                                **({'比的是': T('第 {a} 巡和早 {n} 巡的第 {b} 巡', a=f['turn'][0], b=f['turn'][1], n=f['turn'][0] - f['turn'][1])} if x['name'] == '巡目' and f.get('turn') else
+                                   {'比的是': T('现在这一局和南 1 局')} if x['name'] == '接近终局' and d['name'][0] in '西北' else {}),
                                 **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
         x = f.get('safe')
         if x and x != 'pending':

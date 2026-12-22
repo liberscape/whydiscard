@@ -262,7 +262,8 @@ function sound(was, now, me, n) {
   return b.left >= Math.min(4, look(was, me, n).left) && Object.values(b.seen).every(x => x <= 4);
 }
 /**
- * 这一手能剥离的“某家副露”和“巡目”。names 把座位换成“下家”之类；返回 {F, turn: [现在第几巡, 退到第几巡] 或 null, strip(ev, S)}。
+ * 这一手能剥离的“某家副露”和“巡目”。names 把座位换成“下家”之类；返回 {F, turn: [现在第几巡, 退到第几巡] 或 null, adds, strip(ev, S)}。
+ * adds：去掉副露时补打、又没有被收回去的副露抵掉的牌，看得见的张数会因此变多（edits.js 的 roomy 要用）。
  * strip 在已经剥离了别的要素的事件上照着做；做不到时返回 null。
  */
 function flow(ev, me, n, own, need, names) {
@@ -280,7 +281,11 @@ function flow(ev, me, n, own, need, names) {
     for (const f of F) if (fills[f] && S.includes(f)) m = closed(m, me, fills[f][0], n, fills[f][1]);
     return m == now || sound(ev, m, me, n) ? m : null;
   };
-  return { F, turn: p && [p.from, p.to], strip };
+  const adds = Object.values(fills).flatMap(([s, f]) => {
+    const back = ev.flatMap(e => (e.actor != s ? [] : CALLS.includes(e.type) ? e.consumed : e.type == 'kakan' ? [e.pai] : [])).map(de);
+    return f.filter(t => !back.includes(t) || !back.splice(back.indexOf(t), 1));
+  });
+  return { F, turn: p && [p.from, p.to], adds, strip };
 }
 
 module.exports = { MELDS, THREAT, flow, melds, planClosed, closed, planEarlier, earlier, turnOf, facts, look, risk, sound, split };

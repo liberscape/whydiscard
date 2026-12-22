@@ -55,7 +55,9 @@ def main():
             local.announce(server.server_address[1])
             window.opening()
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            window.run(url, system_lang(), debug=args.debug)
+            if not window.run(url, system_lang(), debug=args.debug):
+                window.instead(url)
+                in_browser(url, say('窗口里打不开界面（多半是 Microsoft Edge WebView2 运行时有问题），改用浏览器。'))
             server.shutdown()
         elif sys.stdout:
             tell(say('关闭这个窗口或按 Ctrl+C 即可退出。'))
@@ -64,9 +66,7 @@ def main():
             server.serve_forever()
         else:                                                  # 没有窗口也没有命令行：用一个提示框让使用者能退出
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            if not args.no_browser:
-                webbrowser.open(url)
-            tell(say('为何切正在运行，界面在浏览器里：{url}', url=url) + '\n' + say('用完后点“确定”退出。'), box=True)
+            in_browser(url, show=not args.no_browser)
             server.shutdown()
     except KeyboardInterrupt:
         pass
@@ -75,6 +75,18 @@ def main():
         server.server_close()
         for a in list(analyses.values()):
             a.close()
+
+
+def in_browser(url, why='', show=True):
+    """服务已经在后台运行，界面放在浏览器里；等使用者说用完了才返回。why：为什么没有用窗口"""
+    say = lambda text, **args: i18n.render(i18n.T(text, **args), system_lang())
+    if show:
+        webbrowser.open(url)
+    if sys.stdout:
+        tell('\n'.join(filter(None, [why, say('关闭这个窗口或按 Ctrl+C 即可退出。')])))
+        while True:
+            time.sleep(1)
+    tell((why + '\n' if why else '') + say('为何切正在运行，界面在浏览器里：{url}', url=url) + '\n' + say('用完后点“确定”退出。'), box=True)
 
 
 def bind(asked, use_window):

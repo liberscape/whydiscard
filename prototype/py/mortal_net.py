@@ -264,6 +264,14 @@ def swap(j, mp):
     return out
 
 
+def marked(j, i):
+    """用第 i 套宝牌指示牌。剥离“手里的宝牌”时，换成哪一种会带来一点波动，所以每种等价写法各用一套，一起取平均（prototype/lib/common.js 的 doraSwaps）"""
+    if not j.get('marks'):
+        return j
+    marks = iter(j['marks'][i % len(j['marks'])])
+    return {**j, 'ev': [{**e, 'dora_marker': next(marks)} if 'dora_marker' in e else e for e in j['ev']]}
+
+
 def swaps_for(ai):
     """要评估哪几种等价写法。三人麻将的 AI 自己带着（sanma.py）；四人是花色排列。神经网络换了花色结果会变，取 6 种的平均；
     搜索式的 Akochan 换花色结果几乎不变（实测差异在 0.05 以内），只算原样一次（标准差记为 0）"""
@@ -276,12 +284,12 @@ def scores(js, ai=None, red_fallback=True):
     red_fallback：布尔值或按局面的布尔列表；剥离宝牌把赤5变成普通5时启用，手动换走赤5的 whatif 则关闭"""
     ai = ai or default()
     if not getattr(ai, 'uses_history', False):
-        js = [{'id': j['id'], 'ev': j['ev']} for j in js]  # 不看历史的 AI 不用交换前几局
+        js = [{k: j[k] for k in ('id', 'ev', 'marks') if k in j} for j in js]  # 不看历史的 AI 不用交换前几局
     acts = ACT if getattr(ai, 'players', 4) == 3 else ACT[:46]
     out = np.stack(
         [
-            np.asarray(ai.logits_final([swap(j, mp) for j in js]), float)[:, [ACT.index(swap_tile(t, mp)) for t in acts]]
-            for mp in swaps_for(ai)
+            np.asarray(ai.logits_final([swap(marked(j, i), mp) for j in js]), float)[:, [ACT.index(swap_tile(t, mp)) for t in acts]]
+            for i, mp in enumerate(swaps_for(ai))
         ]
     )
     if red_fallback:

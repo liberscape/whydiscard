@@ -139,6 +139,7 @@ def _open_folder():
 
 
 WINDOW = {'show': None, 'closing': False}  # 独立窗口的状态，由 window.py 填：show 是把窗口切到最前的函数
+ASKED = threading.Event()                  # 有人来取过首页：窗口里的浏览器内核能用（window.py 靠它发现空白窗口）
 
 
 def _show():
@@ -318,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in TEXTS and os.path.exists(os.path.join(service.ROOT, TEXTS[path])):
             with open(os.path.join(service.ROOT, TEXTS[path]), 'rb') as h:
                 return self._send(200, h.read(), 'text/plain; charset=utf-8')
+        if path == '/':
+            ASKED.set()
         f = os.path.normpath(os.path.join(WEB, path.lstrip('/') or 'index.html'))
         if not f.startswith(WEB + os.sep) or not os.path.isfile(f):
             return self._send(404, {'error': T('没有这个页面')})

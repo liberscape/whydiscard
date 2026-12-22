@@ -279,6 +279,14 @@ class 转换(unittest.TestCase):
         tenhou._xml_call(r, 1, 57 << 8 | 32, name, 57)
         r.kita.assert_called_with(1, True)
 
+    def test_JSON里的食断规则(self):
+        """天凤自己的写法里没有“喰”就是不许食断；别的工具转出来的不这么写，不能当作不许"""
+        j = json.loads(encode(demo(service.DEMO), 4)[1])
+        for disp, ok in (('般南喰赤', True), ('鳳東喰赤速', True), ('般南赤', False), ('般東', False), ('三特南赤', False), ('玉の間南', True), ('雀魂 四人南', True), ('', True)):
+            with self.subTest(disp):
+                got = json.loads(tenhou.convert(json.dumps({**j, 'rule': {'disp': disp}})))
+                self.assertEqual(got.get('kuitan', True), ok)
+
     def test_没有双倍役满(self):
         """天和加四暗刻单骑：雀魂算三倍役满，天凤算两倍"""
         r = 'N0|0|0|0|25000,25000,25000,25000|9s|1m1m1m2p2p2p3s3s3s4s4s4s5z5z|1m2m3m4m6m7m8m9m1p3p4p5p6p|7p8p9p1s2s5s6s7s8s1z2z3z4z|1p3p4p6p7p8p9p1s2s5s6s7s8s {}'

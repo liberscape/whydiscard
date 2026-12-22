@@ -70,6 +70,14 @@ def actual(ev, i, me):
     return None
 
 
+def beaten(ev, i, me, can):
+    """只能吃，牌却被别家碰走或杠走了：碰和杠优先，牌谱里看不出这一家喊没喊吃，不能当作“没有鸣牌”。can：引擎说这时能做什么"""
+    if not can.can_chi or can.can_pon or can.can_daiminkan or can.can_ron_agari:
+        return False
+    e = next((e for e in ev[i + 1 :] if e['type'] not in ('reach_accepted', 'dora')), {})
+    return e.get('type') in ('pon', 'daiminkan') and e['actor'] != me
+
+
 def ended(rd, i, q):
     """一局停在第 i 个事件、后面没有自己的动作时，这一家实际做了什么：从这一局的结果判断；看不出来就返回 None。
     q 是主 AI 的看法，只用来看哪些动作合法"""
@@ -97,7 +105,8 @@ def candidates(P):
         for i, e in enumerate(r['ev']):
             if i == 0:
                 continue
-            if s.update(json.dumps(e)).can_act and s.encode_obs(4, False)[1].sum() > 1:
+            can = s.update(json.dumps(e))
+            if can.can_act and s.encode_obs(4, False)[1].sum() > 1 and not beaten(r['ev'], i, r['id'], can):
                 D.append({'round': ri, 'event': i, 'actual': actual(r['ev'], i, r['id'])})
     return D
 
@@ -193,7 +202,9 @@ def pick(P, D, threat=True):
 def strip(prep_file, pos, tmp):
     """每一手能剥离的要素 q['F']，和剥离它们的全部组合 q['all']（第 0 个是原局面，最后一个全部去掉）。和 AI 无关。
     剥离出来的局面不合法时 all 是 None。F 里有“巡目”时，q['turn'] 是 [现在第几巡, 当作第几巡]。
-    pos 的每一手可以带 flow: False，不拆“某家副露”和“巡目”；它们总是排在 F 的最后，所以不拆的结果就是拆开的前一段"""
+    去掉了“手里的宝牌”的局面另有 marks：几套可用的宝牌指示牌，打分时轮着用（mortal_net.marked）。
+    pos 的每一手可以带 flow: False，不拆“某家副露”和“巡目”；它们总是排在 F 的最后，所以不拆的结果就是拆开的前一段。
+    threat、since6: False 是少拆“副露家是亲家”等，见 lib/edits.js 的 factors"""
     f1, f2 = os.path.join(tmp, 'pos.json'), os.path.join(tmp, 'var.json')
     dump(f1, pos)
     node('strip', prep_file, f1, f2)
@@ -205,16 +216,25 @@ def variants(prep_file, pos, tmp):
 
 
 def table(v, sd, F):
-    """一个 AI 在各种组合下的倾向差 v → 要素表；剥离后做不了原来的动作时返回 None"""
-    if not np.isfinite(v).all():
+    """一个 AI 在各种组合下的倾向差 v → 要素表。去掉某一项之后做不了原来的动作时，只是不拆那一项（写进 skipped），其余照算；
+    原局面就做不了，或者一项也不剩，返回 None。拆出来的是哪几项以 shapley 的键为准，先后同 F"""
+    v = np.asarray(v, float)
+    ok, keep = np.isfinite(v), list(range(len(F)))
+    subsets = lambda: [sum(1 << keep[t] for t in range(len(keep)) if s >> t & 1) for s in range(1 << len(keep))]
+    while keep and (bad := [c for c in subsets() if not ok[c]]):
+        alone = [t for t in keep if not ok[1 << t]]  # 单独去掉它就做不了的先排除；都不是，就排除牵涉最多的
+        keep = [t for t in keep if t not in (alone or [max(keep, key=lambda t: sum(c >> t & 1 for c in bad))])]
+    if not ok[0] or (F and not keep):
         return None
+    left, w = [F[t] for t in keep], v[subsets()]
     return {
-        'total': float(v[0]),
+        'total': float(w[0]),
         'noise': float(sd),
-        'base': float(v[-1]),
-        'combos': [float(x) for x in v],
-        'shapley': dict(zip(F, map(float, shapley(v, len(F))))),
-        'single': {f: float(v[0] - v[1 << t]) for t, f in enumerate(F)},
+        'base': float(w[-1]),
+        'combos': [float(x) for x in w],
+        'shapley': dict(zip(left, map(float, shapley(w, len(left))))),
+        'single': {f: float(w[0] - w[1 << t]) for t, f in enumerate(left)},
+        **({'skipped': [f for f in F if f not in left]} if len(left) < len(F) else {}),
     }
 
 
@@ -268,7 +288,7 @@ def decompose(prep_file, pos, tmp, ais=None):
         del q['all']
         if T[0] is None:
             continue  # 主 AI 做不了，就不给要素表
-        q.update(T[0])
+        q.update(T[0], F=list(T[0]['shapley']), **({'skipped': [*q.get('skipped', []), *T[0]['skipped']]} if 'skipped' in T[0] else {}))
         if len(ais) > 1:
             q['by'] = T
         out.append(q)

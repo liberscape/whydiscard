@@ -214,14 +214,15 @@ def parse_record(text):
 class Analysis:
     def __init__(self, text, seat, ais=None, remember=False, saved=None, flow=True, threat=True):
         """ais：要用的 AI（models 的条目），第一个是主 AI；不给就按设置。
-        flow：把“某家副露”和“巡目”也拆开。threat：没有人立直时，有一家副露三组以上的也算攻防难局。回看时用当时的（以前存的没有，算作都关着）
+        flow：把“某家副露”和“巡目”也拆开。threat：没有人立直时，有一家副露三组以上的也算攻防难局。
+        since6：0.6.0 起才有的拆法。这三个回看时都用当时的（以前存的没有，算作关着）
         remember：存进牌谱记录。saved：history.load() 读回来的内容，有它就不重新评估"""
         self.players = parse_record(text)['players']
         if isinstance(seat, bool) or seat not in range(self.players):
             raise UserError(T('请选择自己是哪一家。'))
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
-        self.opts = {k: bool((saved.get('opts') or {}).get(k)) for k in ('flow', 'threat')} if saved is not None else {'flow': bool(flow), 'threat': bool(threat)}
+        self.opts = {k: bool((saved.get('opts') or {}).get(k)) for k in ('flow', 'threat', 'since6')} if saved is not None else {'flow': bool(flow), 'threat': bool(threat), 'since6': True}
         self._saving, self._saved_at = threading.Lock(), 0.
         self._measuring = threading.Lock()
         self._dir = tempfile.TemporaryDirectory(prefix=f'nazekiru-{os.getpid()}-', ignore_cleanup_errors=True)
@@ -317,7 +318,7 @@ class Analysis:
         """有攻防取舍的手，以及剥离要素后的各种局面"""
         import gamectx
         with _node_errors():
-            pos = [{**p, 'flow': self.opts['flow']} for p in run.pick(self.P, self.D, self.opts['threat'])]
+            pos = [{**p, **self.opts} for p in run.pick(self.P, self.D, self.opts['threat'])]
             self.V = {(q['round'], q['event']): q for q in run.variants(self.prep, pos, self.tmp)}
         for q in self.V.values():                                  # 会看前几局的 AI（RiichiLM）要用；换了座位、局数的局面，前几局跟着换
             for j in q['all']:
@@ -330,7 +331,7 @@ class Analysis:
             import gamectx
             reach = self._after_reach(*key)                        # “立直时切哪张”：退回宣言之前剥离，再接上宣言
             with _lock, _node_errors():
-                q = load().strip(self.prep, [{'round': key[0], 'event': key[1] - reach, 'flow': self.opts['flow']}], self.tmp)[0]
+                q = load().strip(self.prep, [{'round': key[0], 'event': key[1] - reach, **self.opts}], self.tmp)[0]
                 if not q['all']:
                     raise UserError(T('剥离要素后的局面不合法，这一手没法拆解。'))
                 for j in q['all']:
@@ -358,9 +359,10 @@ class Analysis:
         self.decisions = {(d['round'], d['event']): d for d in self.D}
         tables = {at(k): v for k, v in saved['tables'].items()}
         self.T, self.factors = {}, {}
-        for k, q in self.V.items():
+        for k, q in self.V.items():                                # 能拆的要素变了（后来修正过拆法）的，那个 AI 还在就重算，不在就留着当时的结果
+            other = lambda t: isinstance(t, dict) and {*t['shapley'], *t.get('skipped', [])} != set(q['F'])
             row = tables.get(k) or [PENDING] * len(self.ais)
-            self.T[k] = [(PENDING if usable[n] else GONE) if t in UNREADY or (t and set(t['shapley']) != set(q['F'])) else t for n, t in enumerate(row)]
+            self.T[k] = [(PENDING if usable[n] else GONE) if t in UNREADY else PENDING if usable[n] and other(t) else t for n, t in enumerate(row)]
             if isinstance(self.T[k][0], dict):
                 self.factors[k] = {**{x: v for x, v in q.items() if x != 'all'}, **self.T[k][0]}
         self.M = {at(k): [x if isinstance(x, dict) else PENDING for x in v] for k, v in saved.get('scores', {}).items()}     # 以前存的没有这一项，要看时再算
@@ -710,7 +712,7 @@ class Analysis:
             at = event - 1 if self._after_reach(round_, event) else event
             with _lock, _node_errors():
                 f1, f2 = os.path.join(self.tmp, 'q.json'), os.path.join(self.tmp, 't.json')
-                run.dump(f1, [{'round': round_, 'event': at, 'flow': self.opts['flow']}])
+                run.dump(f1, [{'round': round_, 'event': at, **self.opts}])
                 run.node('table', self.prep, f1, f2)
                 table = run.loadj(f2)[0]
             self._details[key] = table
@@ -786,13 +788,17 @@ class Analysis:
         return danger(a) - danger(b)
 
     def _shape(self, key, a, b, why, case, tables):
-        """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b。case：这一手剥离的结果（run.strip）"""
-        names, skipped, turn = case['F'], case.get('skipped'), case.get('turn')
+        """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b。case：这一手剥离的结果（run.strip）。
+        列哪几项以主 AI 的表为准：它有可能比 case['F'] 少几项（run.table 的 skipped）"""
+        main = tables[0] if isinstance(tables[0], dict) else {}
+        names = list(main.get('shapley') or case['F'])
+        skipped = [x for x in dict.fromkeys([*case.get('skipped', []), *main.get('skipped', [])]) if x not in names]
+        turn = case.get('turn') if '巡目' in names else None
         d, gap = self.decisions[key], self._gap(key, a, b)
         views = [None if v is None else _softmax(v['q']) for v in d.get('by') or [d]]
         cold = [{'side': s, 'ais': [n for n, p in enumerate(views) if p and max(p.get(x, 0) for x in side) < COLD]} for s, side in (('a', a), ('b', b))]
         out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”“攻防难局”会误导，界面只写牌名
-               'cold': [x for x in cold if x['ais']], **({'skipped': list(skipped)} if skipped else {}), **({'turn': turn} if turn else {})}
+               'cold': [x for x in cold if x['ais']], **({'skipped': skipped} if skipped else {}), **({'turn': turn} if turn else {})}
         f = tables[0]
         if f in UNREADY:
             return {f: True, **out}
@@ -800,7 +806,7 @@ class Analysis:
         rows = lambda values: sorted(({'name': k, 'value': v, 'single': f['single'][k], 'clear': abs(v) >= CLEAR, **({'solo': True} if abs(v) < CLEAR <= abs(f['single'][k]) else {})}
                                       for k, v in values.items()), key=lambda x: -abs(x['value']))
         # given：另一种看法，把别家立直当作前提，只比较其余要素。两种都给，界面按设置取一种（premise()）
-        given = [load().given(t['combos'], names) if isinstance(t, dict) else None for t in tables]
+        given = [load().given(t['combos'], list(t['shapley'])) if isinstance(t, dict) else None for t in tables]
         by = None
         if len(self.ais) > 1:
             by = []
@@ -810,7 +816,7 @@ class Analysis:
                 one = {'name': name, 'state': self._state(t), 'best': best,
                        'prefers': None if best is None else 'a' if best in a else 'b' if best in b else 'other'}
                 if isinstance(t, dict):
-                    one.update(base=t['base'], total=t['total'], noise=t['noise'], items={k: t['shapley'][k] for k in names}, single=t['single'])
+                    one.update(base=t['base'], total=t['total'], noise=t['noise'], items={k: t['shapley'][k] for k in names if k in t['shapley']}, single=t['single'])
                 by.append(one)
         return {
             **out, 'base': f['base'], 'total': f['total'], 'noise': f['noise'], 'clear': CLEAR, 'items': rows(f['shapley']),

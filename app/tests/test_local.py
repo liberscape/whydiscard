@@ -129,6 +129,41 @@ class 端口(临时目录):
                 with self.assertRaises(OSError):                                       # 浏览器模式多半是已经开着一个
                     start.bind(None, False)
 
+    def test_窗口里一直空白时改用浏览器(self):
+        """WebView2 装着却起不来：pywebview 只留下一个空白窗口。发现以后要关掉它，再双击图标就在浏览器里打开"""
+        self.addCleanup(server.WINDOW.update, dict(server.WINDOW))
+        asked, broken = threading.Event(), threading.Event()
+
+        def close(wait=0):
+            w, blank = mock.Mock(), []
+            with mock.patch.object(server, 'ASKED', asked), mock.patch.object(window, '_broken', broken), mock.patch.object(window, 'BLANK_AFTER', wait):
+                window.close_if_blank(w, blank)
+            return bool(blank), w.destroy.called
+        server.WINDOW['closing'] = False
+        self.assertEqual(close(), (True, True))                                        # 一直没有动静
+        broken.set()
+        self.assertEqual(close(60), (True, True))                                      # 自己报告起不来，不用等
+        broken.clear()
+        asked.set()
+        self.assertEqual(close(60), (False, False))                                    # 页面来过了
+        asked.clear()
+        server.WINDOW['closing'] = True
+        self.assertEqual(close(), (False, False))                                      # 使用者自己先关了
+        with mock.patch.object(window.webbrowser, 'open', return_value=True) as go:
+            window.instead('http://127.0.0.1:1/')
+            self.assertTrue(server.WINDOW['show']())
+        go.assert_called_with('http://127.0.0.1:1/')
+
+    def test_页面来过才算窗口能用(self):
+        port = self.serve()
+        with mock.patch.object(server, 'ASKED', threading.Event()) as asked:
+            for path, want in (('/api/about', False), ('/', True)):
+                c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+                c.request('GET', path)
+                self.assertEqual(c.getresponse().status, 200)
+                c.close()
+                self.assertEqual(asked.is_set(), want)
+
     def test_开在别的端口的窗口也找得到(self):
         port = self.serve()
         old = dict(server.WINDOW)

@@ -1,6 +1,6 @@
 'use strict';
 // 三人麻将的牌谱走 lib/sanma.js，输出的写法相同（prep 多一个 players: 3），后面的步骤不用分两套
-// strip、table 的每一手可以带 flow: false，不拆“某家副露”和“巡目”
+// strip、table 的每一手可以带 flow、threat、since6: false，少拆几项，见 lib/edits.js 的 factors
 // 命令：prep <牌谱> <座位> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
 const fs = require('fs'),
   C = require('./lib/core'),
@@ -8,7 +8,7 @@ const fs = require('fs'),
   { load } = require('./lib/majsoul'),
   { toMjai } = require('./lib/mjai'),
   X = require('./lib/edits'),
-  { buildCombos, guard } = require('./lib/common'),
+  { buildCombos, illegal, guard } = require('./lib/common'),
   { render } = require('./lib/render'),
   { table } = require('./lib/table'),
   { replay } = require('./lib/replay'),
@@ -29,7 +29,7 @@ else if (cmd == 'prep') {
       const l = (seat - r.J + 4) % 4;
       for (let k = 0; k < 4; k++) {
         const w = C.ok(C.view(r.ev, k, r.ev.length - 1), k);
-        if (w) throw Error(r.name + ' 牌谱不合法: ' + w);
+        if (w) throw illegal(r.name, w);
       }
       const v = C.view(r.ev, l, r.ev.length - 1),
         j = toMjai(v, l),
@@ -87,7 +87,7 @@ else if (cmd == 'prep') {
     const out = [];
     for (const q of req) {
       const [v, l] = at(q),
-        { F, strip, turn } = E.factors(v, l, q.flow),
+        { F, strip, turn } = E.factors(v, l, q),
         built = buildCombos(F, strip);
       out.push({ ...q, F: built.F, all: built.all, ...(built.skipped.length ? { skipped: built.skipped } : {}), ...(built.F.includes('巡目') ? { turn } : {}) });
     }
@@ -95,7 +95,7 @@ else if (cmd == 'prep') {
   } else if (cmd == 'table')
     wr(
       c,
-      req.map(q => E.table(...at(q), q.flow)),
+      req.map(q => E.table(...at(q), q)),
     );
   else if (cmd == 'safe')
     wr(

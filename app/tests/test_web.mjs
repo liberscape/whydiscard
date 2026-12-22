@@ -120,6 +120,24 @@ test('“巡目”写明是哪两巡；没拆开时，“局面本身”的说�
   assert.ok(!factors.baseTip(f).includes('巡目') && factors.baseTip({ items: [] }).includes('巡目'));
 });
 
+test('个别 AI 少拆一项时显示成 —，不会出现 NaN；西场的“接近终局”说明是和南 1 局比', () => {
+  const d = { name: '西1局', actual: '7m', best: '4s', candidates: [{ act: '7m', q: 1 }, { act: '4s', q: 0 }] };
+  const one = (name, items) => ({ name, state: 'ready', best: '7m', prefers: 'a', base: 1, total: 2, noise: 0.1, items, single: items });
+  const f = {
+    a: ['7m'], b: ['4s'], attack_defense: false, clear: 0.5, base: 1, total: 2, noise: 0.1,
+    items: [{ name: '接近终局', value: 1, single: 1, clear: true }, { name: '点数状况', value: 0.8, single: 0.8, clear: true }],
+    combos: [], by: [one('甲', { 接近终局: 1, 点数状况: 0.8 }), one('乙', { 点数状况: 1 })],
+  };
+  const ctx = { set: { ...util.DEFAULTS, share: false }, ais: [{ short: '甲' }, { short: '乙' }], multi: true, three: false, dot: () => '', sayIn: (_, x) => x };
+  for (const share of [true, false]) {
+    const html = factors.factorMulti(d, f, { ...ctx, set: { ...ctx.set, share } });
+    assert.ok(!/NaN|undefined/.test(html), html);
+    assert.ok(html.includes('>—<'), '缺的那一项应显示 —');
+    assert.ok(html.includes('如果现在是南 1 局') && !html.includes('本场风的第 1 局'), '西场的说明');
+  }
+  assert.ok(factors.whatOf('接近终局', false).includes('本场风的第 1 局') && factors.whatOf('副露家是亲家', false).includes('不是亲家'));
+});
+
 // 读拖进来的文件：天凤的 .mjlog 是压缩过的，雀魂的是普通文本
 const text = '<mjloggm ver="2.3">牌谱</mjloggm>', packed = gzipSync(text);
 const refused = f => util.readLog(f, 1000).then(() => false, () => true);

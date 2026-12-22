@@ -279,10 +279,12 @@ def _from_json(j):
     log, rule, names = j['log'], j.get('rule'), j.get('name')
     shown = str(rule.get('disp', '')) if isinstance(rule, dict) else ''
     names = names if isinstance(names, list) else []
+    native = re.match('三?[般上特鳳][東南]', shown)                  # 天凤自己的写法，如“般南喰赤”；别的工具转出来的不这么写，看不出能不能食断
     players = 3 if log and all(isinstance(g, list) and len(g) > 13 and not g[13] for g in log) else 4       # 第 4 家没有配牌
     skip = players == 4 or not any(_guard(n, lambda: g[0][0]) % 4 == 3 for n, g in enumerate(log))           # 三人的局数编号有没有跳过每场的第 4 局
     rounds = [_guard(n, lambda: _json_round(g, players, 4 if skip else 3)) for n, g in enumerate(log)]
-    return _record(players, names, rounds, 2 if '南' in shown else 1 if '東' in shown else None, str(j.get('ref') or ''))
+    return _record(players, names, rounds, 2 if '南' in shown else 1 if '東' in shown else None, str(j.get('ref') or ''),
+                   kuitan=not native or '喰' in shown)
 
 
 def _code(c):

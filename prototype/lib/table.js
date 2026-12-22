@@ -13,8 +13,8 @@ function meld(m) {
   return out;
 }
 
-function table(view, l, more) {
-  const p = C.seatPlayer(M.Player, view, l), m = p.model, q = view[0].qipai, last = view[view.length - 1];
+function table(view, l, opts) {
+  const p = C.seatPlayer(M.Player, view, l), m = p.model, q = view[0].qipai, last = view[view.length - 1], { F, strip } = factors(view, l, opts);
   const zimo = p.shoupai._zimo && p.shoupai._zimo.length == 2 ? p.shoupai._zimo : null;
   const hand = [];
   for (const g of p.shoupai.toString().split(',')[0].match(/[mpsz]\d+/g) || []) for (const n of g.slice(1)) hand.push(T(g[0] + n));
@@ -30,7 +30,7 @@ function table(view, l, more) {
   return {
     round: WIND[m.zhuangfeng] + (m.jushu + 1) + '局', honba: m.changbang, kyotaku: m.lizhibang, left: m.shan.paishu,
     indicators: m.shan.baopai.map(T), dora: m.shan.baopai.map(b => T(M.Shan.zhenbaopai(b))),
-    strippable: factors(view, l, more).F,                               // 这一手能剥离的标准要素
+    strippable: F.filter(f => strip([f])),                          // 这一手能剥离的标准要素
     hand, drawn: zimo ? T(zimo) : null, seats, startScores: REL.map((_, r) => q.defen[(l + r) % 4]),
     asked:
       last.dapai && last.dapai.l != l

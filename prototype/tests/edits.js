@@ -1,13 +1,32 @@
 // 改牌谱的回归测试：node prototype/tests/edits.js
-// 用 AI 自我对局的牌谱：手里的任何一张都换得了；赤5 被别家碰走、之后又加杠，去掉宝牌时前后要一致
+// 用 AI 自我对局的牌谱：手里的任何一张都换得了；去掉宝牌时，自己的宝牌清零，别家亮出来的宝牌一张不多一张不少
 const fs = require('fs'), path = require('path');
-const C = require('../lib/core'), E = require('../lib/edits'), S = require('../lib/sanma'), { table } = require('../lib/table'), { buildCombos } = require('../lib/common'), { T } = require('../lib/mjai'), { parseRound } = require('../lib/majsoul'), { enc } = require('./encode');
+const C = require('../lib/core'), E = require('../lib/edits'), S = require('../lib/sanma'), { table } = require('../lib/table'), { buildCombos } = require('../lib/common'), { T, toMjai } = require('../lib/mjai'), { parseRound } = require('../lib/majsoul'), { enc } = require('./encode');
 let bad = 0;
 const ck = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); bad += !ok; console.log(ok ? '通过' : '失败', name, ok ? '' : `${JSON.stringify(got)} 应为 ${JSON.stringify(want)}`); };
 const tally = () => { const why = {}; let n = 0; return { why, run(f) { n++; try { f(); } catch (e) { why[e.message] = (why[e.message] || 0) + 1; } }, get n() { return n; } }; };
 
+/** 一家看得见的宝牌：own 自己手里和副露里的张数，red 赤5 的张数，others 别家各亮出来几张（含赤5），marks 指示牌。ev 是 mjai 事件 */
+function shown({ id, ev }, next) {
+  const five = t => (t.length == 3 ? t.slice(0, 2) : t), hand = [], open = {}, marks = [];
+  for (const e of ev.slice(1)) {
+    if (e.dora_marker) marks.push(e.dora_marker);
+    if (e.type == 'start_kyoku') hand.push(...e.tehais[id]);
+    const give = e.type == 'dahai' ? [e.pai] : e.type == 'kakan' ? [] : e.type == 'kita' ? ['N'] : [], out = [...(e.consumed || []), ...(e.type != 'ankan' && e.type != 'tsumo' && e.type != 'dahai' && e.pai ? [e.pai] : [])];
+    if (e.actor == id) {
+      if (e.type == 'tsumo') hand.push(e.pai);
+      for (const t of give) hand.splice(hand.lastIndexOf(t), 1);
+      if (['chi', 'pon', 'daiminkan'].includes(e.type)) hand.push(e.pai);           // 副露的牌也留在这里数
+    } else if (e.type == 'kakan') (open[e.actor] = open[e.actor] || []).push(e.pai);
+    else if (e.type != 'dahai' && out.length) (open[e.actor] = open[e.actor] || []).push(...out);
+  }
+  const d = marks.map(t => next(five(t))), many = ts => ts.reduce((n, t) => n + d.filter(x => x == five(t)).length, 0);
+  return { own: many(hand), red: hand.filter(t => t.length == 3).length, marks: marks.join(' '), others: JSON.stringify(Object.entries(open).map(([s, ts]) => [s, many(ts) + ts.filter(t => t.length == 3).length]).sort()) };
+}
+
 // ---------- 四人：每次自己摸牌后，手里每一种牌都换成一张手里没有、场上还有的牌 ----------
-const all = tally(), extra = tally(), dora = {};
+const all = tally(), extra = tally(), dora = { bad: {}, hands: 0, kept: 0, none: 0, near: 0, sets: 0 };
+const DORA = t => T(C.M.Shan.zhenbaopai(C.tile(C.idx({ E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' }[t] || t[1] + t[0]))));
 const log = fs.readFileSync(path.join(__dirname, 'data', 'selfplay.jsonl'), 'utf8').split('\n').filter(Boolean).slice(0, 60);
 for (const ln of log) for (const rd of JSON.parse(ln).log) {
   const { ev } = parseRound(enc(rd.filter(e => !e.hule && !e.pingju)));
@@ -22,22 +41,45 @@ for (const ln of log) for (const rd of JSON.parse(ln).log) {
       all.run(() => E.apply(v, l, [{ op: 'hand', from: T(s + k), to: T(C.tile(to)) }]));
     }
     if (m.gangzimo) extra.run(() => E.apply(v, l, [{ op: 'hand', from: T(z.p), to: T(C.tile(to)) }]));
-    const w = C.noDora(v, l, E.rng(5));
-    if (w && C.ok(w, l)) dora[C.ok(w, l)] = i;
+    const say = x => { dora.bad[x] = i; }, was = shown(toMjai(v, l), DORA), sets = C.doraSwaps(v, l, E.rng(5)), near = E.hold(C.seatPlayer(C.M.Player, v, l)).flat(), calm = C.doraSwaps(v, l, E.rng(5), near.map(t => ({ E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' }[t] || t[1] + t[0])));
+    dora.hands++;
+    if (!sets.length) dora.none++;
+    if (!calm.length != !sets.length) say('避开进张以后反而没有了');
+    const fresh = calm.map(w => w.filter((t, k) => t != [ev[0].qipai.baopai, ...v.flatMap(x => (x.kaigang ? [x.kaigang.baopai] : []))][k]));
+    if (was.own) dora.near += fresh.flat().some(t => near.includes(T(t)));
+    if (new Set(sets.map(String)).size != sets.length || sets.length > 6) say('同一套给了两次，或给得太多');
+    for (const marks of sets) {
+      const w = C.noDora(v, l, marks), now = shown(toMjai(w, l), DORA);
+      if (C.ok(w, l)) say(C.ok(w, l));
+      if (now.own || now.red) say('自己还有宝牌');
+      if (now.others != was.others) say('别家亮出来的宝牌变了');
+      if (!was.own && now.marks != was.marks) say('没有宝牌也换了指示牌');
+      dora.sets++;
+      dora.kept += !was.own && was.red > 0;
+    }
   });
 }
 ck('四人：手里的牌都换得了', [all.n > 10000, all.why], [true, {}]);
 ck('四人：杠之后摸的牌也换得了', [extra.n > 10, extra.why], [true, {}]);
-ck('四人：去掉宝牌后都合法', dora, {});
+ck('四人：去掉宝牌后都合法，别家的不变', [dora.bad, dora.hands > 1000, dora.kept > 50, dora.none < dora.hands / 10, dora.near < dora.hands / 50], [{}, true, true, true, true]);
 
 // ---------- 三人 ----------
-const three = tally(), KINDS = ['1m', '9m', ...[...'123456789'].flatMap(n => [n + 'p', n + 's']), ...'ESWPFC'];
+const three = tally(), dora3 = { bad: {}, hands: 0, sets: 0 }, NEXT = t => S.next(t), KINDS = ['1m', '9m', ...[...'123456789'].flatMap(n => [n + 'p', n + 's']), ...'ESWPFC'];
 for (const r of S.load(path.join(__dirname, '../../app/demo/sanma.json')).rounds) for (let me = 0; me < 3; me++) r.ev.forEach((e, i) => {
   if (!i || e.type != 'tsumo' || e.actor != me) return;
   const v = S.view(r.ev.slice(0, i + 1), me), t = new S.Table(v, me), to = KINDS.find(x => (t.seen[x] || 0) < 3 && !t.hand[me].some(y => y.slice(0, 2) == x));
   if (to) for (const from of new Set(t.hand[me])) three.run(() => S.apply(v, me, [{ op: 'hand', from, to }]));
+  const { F, strip } = S.factors(v, me, { flow: false }), j = F.includes('手里的宝牌') && strip(['手里的宝牌']), was = shown(S.wrap(v, me), NEXT);
+  dora3.hands++;
+  for (const marks of j ? j.marks || [null] : []) {
+    const left = marks && [...marks], now = shown(marks ? { ...j, ev: j.ev.map(x => (x.dora_marker ? { ...x, dora_marker: left.shift() } : x)) } : j, NEXT);
+    if (now.own || now.red) dora3.bad.自己还有宝牌 = i;
+    if (now.others != was.others) dora3.bad.别家亮出来的宝牌变了 = i;
+    dora3.sets++;
+  }
 });
 ck('三人：手里的牌都换得了', [three.n > 2000, three.why], [true, {}]);
+ck('三人：去掉宝牌后，别家的不变', [dora3.bad, dora3.sets > 200], [{}, true]);
 
 // ---------- 自己打出赤5万，下家碰走，之后又摸到一张加杠 ----------
 const ev = [
@@ -46,15 +88,61 @@ const ev = [
   { zimo: { l: 2, p: 'z5' } }, { dapai: { l: 2, p: 'm1' } }, { zimo: { l: 3, p: 'z7' } }, { dapai: { l: 3, p: 'm2' } }, { zimo: { l: 0, p: 's4' } }, { dapai: { l: 0, p: 'z2' } },
   { zimo: { l: 1, p: 'm5' } }, { gang: { l: 1, m: 'm550-5' } }, { gangzimo: { l: 1, p: 'p7' } }, { kaigang: { baopai: 'z1' } }, { dapai: { l: 1, p: 'p1' } },
   { zimo: { l: 2, p: 'z5' } }, { dapai: { l: 2, p: 'm4' } }, { zimo: { l: 3, p: 'z7' } }, { dapai: { l: 3, p: 'p2' } }, { zimo: { l: 0, p: 's5' } }];
-const v = C.view(ev, 0, ev.length - 1), w = C.noDora(v, 0, E.rng(5));
-ck('四人：碰走的赤5 换成普通5，加杠也跟着变', [C.ok(v, 0), C.ok(w, 0), w.find(m => m.gang).gang.m], [null, null, 'm555-5']);
+const v = C.view(ev, 0, ev.length - 1);
+ck('四人：已经被别家碰走的赤5 不是“手里的宝牌”，不动它', [C.ok(v, 0), E.factors(v, 0).F.includes('手里的宝牌'), C.noDora(v, 0, ['z1', 'z1']).find(m => m.gang).gang.m], [null, false, 'm550-5']);
 const hide = Array(13).fill('?'), cut = (actor, pai) => ({ type: 'dahai', actor, pai, tsumogiri: false }), draw = (actor, pai = '?') => ({ type: 'tsumo', actor, pai });
 const ev3 = [
   { type: 'start_kyoku', bakaze: 'E', dora_marker: 'E', kyoku: 1, honba: 0, kyotaku: 0, oya: 0, scores: [35000, 35000, 35000], tehais: [['5pr', '1p', '2p', '3p', '7p', '8p', '9p', '1s', '2s', '3s', 'S', 'W', 'W'], hide, hide] },
   draw(0, '9p'), cut(0, '5pr'), { type: 'pon', actor: 1, target: 0, pai: '5pr', consumed: ['5p', '5p'] }, cut(1, '9m'), draw(2), cut(2, '1m'), draw(0, '4s'), cut(0, '4s'),
   draw(1), { type: 'kakan', actor: 1, pai: '5p', consumed: ['5p', '5p', '5pr'] }, draw(1), { type: 'dora', dora_marker: 'F' }, cut(1, '1p'), draw(2), cut(2, '1m'), draw(0, '5s')];
-const f = S.factors(ev3, 0).strip(['手里的宝牌']);
-ck('三人：碰走的赤5 换成普通5，加杠也跟着变', f.ev.filter(e => ['pon', 'kakan'].includes(e.type)).map(e => e.consumed), [['5p', '5p'], ['5p', '5p', '5p']]);
+ck('三人：已经被别家碰走的赤5 不动', S.factors(ev3, 0).strip(['手里的宝牌']).ev.filter(e => ['pon', 'kakan'].includes(e.type)).map(e => [e.pai, ...e.consumed]), [['5pr', '5p', '5p'], ['5p', '5p', '5p', '5pr']]);
+// 碰了别家打出来的赤5，之后又摸到一张加杠：都是自己的，一起变成普通5，前后要一致
+const evOwn = [
+  { qipai: { zhuangfeng: 0, jushu: 0, changbang: 0, lizhibang: 0, defen: [25000, 25000, 25000, 25000], baopai: 'z1', shoupai: ['m55p1236s456z34456', 'm0123p45789s123z7', 'm147p147s1478z567', 'm258p258s258z667'] } },
+  { zimo: { l: 0, p: 'z1' } }, { dapai: { l: 0, p: 'z1_' } }, { zimo: { l: 1, p: 'p9' } }, { dapai: { l: 1, p: 'm0' } }, { fulou: { l: 0, m: 'm550+' } }, { dapai: { l: 0, p: 'z3' } },
+  { zimo: { l: 1, p: 's9' } }, { dapai: { l: 1, p: 's9_' } }, { zimo: { l: 2, p: 's9' } }, { dapai: { l: 2, p: 's9_' } }, { zimo: { l: 3, p: 's1' } }, { dapai: { l: 3, p: 's1_' } },
+  { zimo: { l: 0, p: 'm5' } }, { gang: { l: 0, m: 'm550+5' } }, { gangzimo: { l: 0, p: 'p7' } }, { kaigang: { baopai: 'm9' } }];
+const vOwn = C.view(evOwn, 0, evOwn.length - 1), wOwn = C.noDora(vOwn, 0, C.doraSwaps(vOwn, 0, E.rng(5))[0]);
+ck('四人：自己碰来的赤5 换成普通5，加杠和那张弃牌也跟着变', [C.ok(vOwn, 0), C.ok(wOwn, 0), wOwn.find(m => m.gang).gang.m, wOwn[4].dapai.p], [null, null, 'm555+5', 'm5']);
+
+// ---------- 宝牌在别家的副露里；副露家是亲家；西入以后的“接近终局” ----------
+const quiet = { zhuangfeng: 0, jushu: 0, changbang: 0, lizhibang: 0, defen: [25000, 25000, 25000, 25000] };
+const evPon = [ // 亲家（上家）碰了宝牌 5 索，自己手里也有一张
+  { qipai: { ...quiet, baopai: 's4', shoupai: ['m19p19s55z1234567', 'm123p456s5789z124', 'm258p258s258z5566', 'm147p147s147z3367'] } },
+  { zimo: { l: 0, p: 'm1' } }, { dapai: { l: 0, p: 'm9' } }, { zimo: { l: 1, p: 'z7' } }, { dapai: { l: 1, p: 'z7_' } }, { zimo: { l: 2, p: 'm9' } }, { dapai: { l: 2, p: 's5' } },
+  { fulou: { l: 0, m: 's555=' } }, { dapai: { l: 0, p: 'z1' } }, { zimo: { l: 1, p: 'm4' } }];
+const vPon = C.view(evPon, 1, evPon.length - 1), fPon = E.factors(vPon, 1), bPon = buildCombos(fPon.F, fPon.strip);
+ck('四人：宝牌被别家碰走、换不了又不牵连它的，不单独拆，并说明', [C.ok(vPon, 1), fPon.F.includes('手里的宝牌'), bPon.F.includes('手里的宝牌'), bPon.skipped, table(vPon, 1).strippable.includes('手里的宝牌')], [null, true, false, ['手里的宝牌'], false]);
+
+const evOpen = q => [ // 亲家（上家）碰了三组，没有人立直
+  { qipai: { ...quiet, ...q, baopai: 'm1', shoupai: ['m55p55s55z1234567', 'm4567p456s5789z67', 'm258p258s258z5566', 'm147p147s147z5667'] } },
+  { zimo: { l: 0, p: 'p9' } }, { dapai: { l: 0, p: 'p9_' } }, { zimo: { l: 1, p: 'p9' } }, { dapai: { l: 1, p: 'p9_' } }, { zimo: { l: 2, p: 'm9' } }, { dapai: { l: 2, p: 's5' } }, { fulou: { l: 0, m: 's555=' } }, { dapai: { l: 0, p: 'z1' } },
+  { zimo: { l: 1, p: 'p9' } }, { dapai: { l: 1, p: 'p9_' } }, { zimo: { l: 2, p: 'm9' } }, { dapai: { l: 2, p: 'p5' } }, { fulou: { l: 0, m: 'p555=' } }, { dapai: { l: 0, p: 'z2' } },
+  { zimo: { l: 1, p: 'p9' } }, { dapai: { l: 1, p: 'p9_' } }, { zimo: { l: 2, p: 'm9' } }, { dapai: { l: 2, p: 'm5' } }, { fulou: { l: 0, m: 'm555=' } }, { dapai: { l: 0, p: 'z3' } }, { zimo: { l: 1, p: 's1' } }];
+const see = (x, l) => C.view(x, l, x.length - 1), vOpen = see(evOpen({}), 1), oOpen = E.factors(vOpen, 1), jOpen = oOpen.strip(['副露家是亲家']);
+const sk1 = j => j.ev[1], calls = j => new Set(j.ev.filter(e => e.type == 'pon').map(e => e.actor));
+ck('四人：没有人立直，副露三组的亲家单独拆一项', [C.ok(vOpen, 1), oOpen.F.includes('副露家是亲家'), oOpen.F.includes('立直家是亲家')], [null, true, false]);
+ck('四人：拆掉以后，那一家不是亲家，自己也不是', [calls(jOpen).size, calls(jOpen).has(sk1(jOpen).oya), jOpen.id == sk1(jOpen).oya], [1, false, false]);
+ck('四人：关掉开关，或回看以前的记录时没有这一项', [{ threat: false }, { since6: false }].map(o => E.factors(vOpen, 1, o).F.includes('副露家是亲家')), [false, false]);
+const mine = E.factors(see(evOpen({}), 0), 0);
+ck('四人：自己是亲家时照旧', mine.F.includes('自己是亲家'), true);
+
+const west = q => { const x = see(evOpen({ ...q }), 1); return { x, o: E.factors(x, 1) }; };
+const w2 = west({ zhuangfeng: 2, jushu: 1 }), j2 = w2.o.strip(['接近终局']);
+ck('四人：西 2 局当作南 1 局，亲家还是那一家', [w2.o.F.includes('接近终局'), sk1(j2).bakaze, sk1(j2).kyoku, calls(j2).has(sk1(j2).oya)], [true, 'S', 1, true]);
+ck('四人：西 1 局也拆，南 1 局不拆，南 2 局挪到南 1 局', [west({ zhuangfeng: 2 }), west({ zhuangfeng: 1 }), west({ zhuangfeng: 1, jushu: 1 })].map(y => y.o.F.includes('接近终局')).concat(sk1(west({ zhuangfeng: 1, jushu: 1 }).o.strip(['接近终局'])).kyoku), [true, false, true, 1]);
+ck('四人：以前的记录里，西场没有这一项', E.factors(w2.x, 1, { since6: false }).F.includes('接近终局'), false);
+const windHand = evOpen({ zhuangfeng: 2, jushu: 1 });
+windHand[0].qipai.shoupai[1] = 'm4567p456s578z367';
+ck('四人：手里有西，换场风会改变役牌，不拆', E.factors(see(windHand, 1), 1).strip(['接近终局']), null);
+
+const evOpen3 = bakaze => [
+  { type: 'start_kyoku', bakaze, dora_marker: '1p', kyoku: 2, honba: 0, kyotaku: 0, oya: 1, scores: [35000, 35000, 35000], tehais: [['4p', '5p', '6p', '7p', '8p', '1s', '2s', '3s', '7s', '8s', '9s', 'P', 'P'], hide, hide] },
+  draw(1), cut(1, '1m'), draw(2), cut(2, '5s'), { type: 'pon', actor: 1, target: 2, pai: '5s', consumed: ['5s', '5s'] }, cut(1, '1m'), draw(2), cut(2, '4s'), { type: 'pon', actor: 1, target: 2, pai: '4s', consumed: ['4s', '4s'] }, cut(1, '1m'),
+  draw(2), cut(2, '9m'), draw(0, '9m'), cut(0, '9m'), draw(1), cut(1, '9m'), draw(2), cut(2, '6s'), { type: 'pon', actor: 1, target: 2, pai: '6s', consumed: ['6s', '6s'] }, cut(1, '9p'), draw(2), cut(2, '9p'), draw(0, 'F')];
+const o3 = S.factors(evOpen3('E'), 0), j3 = o3.strip(['副露家是亲家']), w3 = S.factors(evOpen3('W'), 0), k3 = w3.strip(['接近终局']);
+ck('三人：副露三组的亲家单独拆一项', [o3.F.includes('副露家是亲家'), calls(j3).has(sk1(j3).oya), j3.id == sk1(j3).oya, S.factors(evOpen3('E'), 0, { since6: false }).F.includes('副露家是亲家')], [true, false, false, false]);
+ck('三人：西 2 局当作南 1 局', [w3.F.includes('接近终局'), sk1(k3).bakaze, sk1(k3).kyoku, S.factors(evOpen3('S'), 0).F.includes('接近终局'), S.factors(evOpen3('W'), 0, { since6: false }).F.includes('接近终局')], [true, 'S', 1, true, false]);
 
 // ---------- 吃牌顺子中的宝牌、副露风牌剥亲家、双立直剥亲家、三麻摸切北后拔北、buildCombos 降级、自己立直<1000、三家和了、不认识的事件、抢杠 asked ----------
 const evChi = [
