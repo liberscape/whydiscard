@@ -25,7 +25,7 @@ ACTIONS = {k: T(v) for k, v in {'reach': '立直', 'chi_low': '吃', 'chi_mid': 
 _key = lambda x: re.sub(r'\s', '', str(x)).lower()
 # LLM 用三种语言中任一种写的牌名、座位、要素名，都能读回内部写法
 _TILES = {_key(v.to(c)): k for k, v in TILE_NAMES.items() for c in LANGS} | {'東': 'E', '發': 'F', '赤五万': '5mr', '赤五饼': '5pr', '赤五索': '5sr'}
-_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '手里的宝牌', '自己拔的北', '立直家拔的北')}
+_TERMS = {_key(lookup(x, c)): x for c in LANGS for x in ('自家', '下家', '对面', '上家', '下家立直', '对面立直', '上家立直', '下家副露', '对面副露', '上家副露', '巡目', '点数状况', '接近终局', '自己是亲家', '立直家是亲家', '手里的宝牌', '自己拔的北', '立直家拔的北')}
 
 
 def tile_name(t):
@@ -48,14 +48,14 @@ def _edit_in(e):
     """把 LLM 写的牌名、座位、要素名换成引擎用的写法，只保留认识的字段"""
     if not isinstance(e, dict):
         raise UserError(T('每个改动都要写成对象'))
-    out = {k: e[k] for k in ('op', 'who', 'index', 'values', 'names', 'count') if k in e}
+    out = {k: e[k] for k in ('op', 'who', 'index', 'values', 'names', 'count', 'turns') if k in e}
     if isinstance(out.get('names'), str):
         out['names'] = [out['names']]
     if isinstance(out.get('names'), list):
         out['names'] = [_TERMS.get(_key(x), str(x)) for x in out['names']]
     if 'who' in out:
         out['who'] = _TERMS.get(_key(out['who']), str(out['who']))
-    for k in ('index', 'count'):
+    for k in ('index', 'count', 'turns'):
         if str(out.get(k, '')).isdecimal():
             out[k] = int(out[k])
     out.update({k: _tile_in(str(e[k])) for k in ('from', 'to', 'indicator') if k in e})
@@ -77,6 +77,10 @@ def describe(e, players=4):
         return T('宝牌指示牌换成 {tile}', tile=t('indicator'))
     if op == 'kita':
         return T('{who}拔北改成 {n} 次', who=T(str(e.get('who'))), n=e.get('count'))
+    if op == 'closed':
+        return T('去掉{who}的副露', who=T(str(e.get('who'))))
+    if op == 'earlier':
+        return T('当作早 {n} 巡', n=e.get('turns'))
     return {'unriichi': T('去掉{who}立直', who=T(str(e.get('who')))), 'flat_scores': T('三家点数拉平') if players == 3 else T('四家点数拉平'), 'round_start': T('挪到本场风第 1 局')}.get(op, str(op))
 
 
@@ -119,7 +123,7 @@ def build_facts(d, indexed, a=None, b=None):
     sanma = d['players'] == 3
     shown = [c for i, c in enumerate(d['candidates']) if i < 6 or c['act'] == d['actual']]
     facts = {
-        '局面': {'局': T(d['name']), '巡目': d['turn'], '余牌': t['left'], '本场': t['honba'], '供托': t['kyotaku'], '宝牌': [tile_name(x) for x in t['dora']],
+        '局面': {'局': T(d['name']), '第几巡': d['turn'], '余牌': t['left'], '本场': t['honba'], '供托': t['kyotaku'], '宝牌': [tile_name(x) for x in t['dora']],
                  '宝牌指示牌': [tile_name(x) for x in t['indicators']]},
         '手牌': [tile_name(x) for x in t['hand']], **({'刚摸到': tile_name(t['drawn'])} if t['drawn'] else {}),
         **({'正在决定': deciding(t['asked'])} if t['asked'] and not t['drawn'] else {}),
@@ -127,10 +131,12 @@ def build_facts(d, indexed, a=None, b=None):
                  '副露': [join((tile_name(x['t']) for x in m), ' ') for m in s['melds']], **({'拔北次数': s['kita']} if sanma else {}), '牌河': river(s)} for s in t['seats']],
         '比较': {'A': side(a), 'B': side(b)},
         'AI 的倾向': [{'选择': say(c['act'], d), '倾向': f'{c["p"]:.0%}', **({'向听': c['calc']['xiangting'], '进张': c['calc']['accept'],
-                     **({'危险度': c['calc']['danger']} if d['riichi'] else {})} if c['calc'] else {})} for c in shown],
+                     **({'危险度': c['calc']['danger']} if d['riichi'] or d['threat'] else {})} if c['calc'] else {})} for c in shown],
     }
     if d['riichi']:
         facts['危险度说明'] = T('只看现物、筋和字牌枚数：现物是 0，越大越危险，最大是 9')
+    elif d['threat']:
+        facts['危险度说明'] = T('没有人立直，按副露三组以上的{who}算。只看现物、筋和字牌枚数：现物是 0，越大越危险，最大是 9', who=join(T(x) for x in d['threat']))
     if d.get('east'):
         facts['局面']['对局'] = T('东风战，打完东场就结束；但这些数值来自把它当成半庄的 AI')
     if f and not f['attack_defense']:
@@ -149,6 +155,7 @@ def build_facts(d, indexed, a=None, b=None):
                         **({'未能单独剥离的要素': [T(x) for x in f['skipped']]} if f.get('skipped') else {}),
                         '含立直的局面' if riichi else '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
                         '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
+                                **({'比的是': T('第 {a} 巡和早 {n} 巡的第 {b} 巡', a=f['turn'][0], b=f['turn'][1], n=f['turn'][0] - f['turn'][1])} if x['name'] == '巡目' and f.get('turn') else {}),
                                 **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
         x = f.get('safe')
         if x and x != 'pending':
@@ -406,7 +413,7 @@ class Job:
         focus = prompts.FOCUS[self.lang]
         table = facts.get('要素表', {})
         more = focus[kind] + (focus['没有原因'] if kind == '讲解' and not names else '') + (focus['立直前提'] if table.get('前提') else '') \
-            + (focus['危险'] if '危险的作用' in facts else '') + (focus['其余不明显'] if table.get('前提') and not any(x['是否明显'] or '注意' in x for x in table['各项']) else '')
+            + (focus['危险'] if '危险的作用' in facts else '') + (focus['经过'] if any(x['name'] == '巡目' or x['name'].endswith('副露') for x in (self.d['factors'] or {}).get('items', [])) else '') + (focus['其余不明显'] if table.get('前提') and not any(x['是否明显'] or '注意' in x for x in table['各项']) else '')
         self.stage = T('正在写结论')
         ask = T('玩家说：{text}', text=self.text) if self.text else T('玩家想听这一手的讲解。')
         fmt = lambda v: f'{v:g}'

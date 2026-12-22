@@ -91,19 +91,33 @@ test('factorOne() 合计误差线不超出 0%~100% 画布范围', () => {
 });
 
 test('manual.js 第 1 巡牌河为空时隐藏 river；不列自家的和被鸣走的牌', () => {
-  const empty = { table: { seats: [{ rel: '自家', river: [], riichi: false }, { rel: '下家', river: [], riichi: false }] } };
+  const empty = { turn: 1, table: { seats: [{ rel: '自家', river: [], riichi: false, melds: [] }, { rel: '下家', river: [], riichi: false, melds: [] }] } };
   assert.ok(!manual.availableOps(empty, false).includes('river'));
 
   const withRivers = {
+    turn: 2,
     table: {
       seats: [
-        { rel: '自家', river: [{ t: '1m', called: false }, { t: '2m', called: true }], riichi: false },
-        { rel: '下家', river: [{ t: '3p', called: false }, { t: '4p', called: true }], riichi: true },
+        { rel: '自家', river: [{ t: '1m', called: false }, { t: '2m', called: true }], riichi: false, melds: [[{ t: 'E' }]] },
+        { rel: '下家', river: [{ t: '3p', called: false }, { t: '4p', called: true }], riichi: true, melds: [[{ t: 'P', back: true }, { t: 'P' }, { t: 'P' }, { t: 'P', back: true }]] },
       ],
     },
   };
   assert.ok(manual.availableOps(withRivers, false).includes('river'));
   assert.deepEqual(manual.riverSlots(withRivers.table), ['下家|0|3p']);
+  // 自己的副露、别家的暗杠都不能去掉；第 1 巡没有更早的巡目
+  assert.deepEqual([empty, withRivers].map(d => ['closed', 'earlier'].map(k => manual.availableOps(d, false).includes(k))), [[false, false], [false, true]]);
+  withRivers.table.seats[1].melds.push([{ t: 'C' }, { t: 'C', rot: true }, { t: 'C' }]);
+  assert.ok(manual.availableOps(withRivers, false).includes('closed'));
+  assert.ok(manual.OPS.closed[1](withRivers).includes('下家') && !manual.OPS.closed[1](withRivers).includes('自家'));
+});
+
+test('“巡目”写明是哪两巡；没拆开时，“局面本身”的说明里仍有巡目', () => {
+  const f = { items: [{ name: '巡目' }, { name: '下家副露' }], turn: [12, 6] };
+  assert.ok(factors.turnNote(f).includes('第 12 巡和第 6 巡'));
+  assert.equal(factors.turnNote({ items: [{ name: '点数状况' }] }), '');
+  assert.ok(factors.whatOf('巡目', false, [12, 6]).includes('第 6 巡') && factors.whatOf('下家副露', false).startsWith('下家'));
+  assert.ok(!factors.baseTip(f).includes('巡目') && factors.baseTip({ items: [] }).includes('巡目'));
 });
 
 // 读拖进来的文件：天凤的 .mjlog 是压缩过的，雀魂的是普通文本

@@ -4,7 +4,9 @@ import importlib.util
 import json
 import math
 import os
+import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -566,6 +568,120 @@ class RiichiLM的工作进程(unittest.TestCase):
             self.assertNotRegex(service._engine_error(e.exception).args[0].to('en'), '失败|退出')
 
 
+def 有副露的牌谱(test=None):
+    """示例牌谱里没有“没人立直、副露三组以上”的手，用仓库里 AI 自我对局的第 0 场合成一份。给了 test 就分析好再返回"""
+    with tempfile.TemporaryDirectory() as t:
+        f = os.path.join(t, 'x.json')
+        subprocess.run([os.environ.get('NAZEKIRU_NODE', 'node'), os.path.join(service.PROTO, 'tests', 'make_demo.js'), '0', f], check=True, capture_output=True)
+        text = read(f)
+    if test is None:
+        return text
+    a = Analysis(text, 2)
+    test.addCleanup(a.close)
+    return a
+
+
+class 拆开副露和巡目(unittest.TestCase):
+    """“某家副露”“巡目”两种要素；没有人立直、但有一家副露三组以上时也算攻防难局"""
+    AT = (4, 78)                                                      # 对面副露三组，没有人立直
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = 有副露的牌谱()
+        cls.a = Analysis(cls.text, 2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.a.close()
+
+    def test_没有人立直也算攻防难局(self):
+        d = self.a.detail(*self.AT)
+        f = d['factors']
+        self.assertEqual((d['riichi'], d['threat'], f['attack_defense'], 'given' in f), (False, ['对面'], True, False))
+        self.assertTrue(all('danger' in c['calc'] for c in d['candidates'] if c['calc']))
+        self.assertEqual(f['turn'], [d['turn'], f['turn'][1]])
+        self.assertGreaterEqual(f['turn'][0] - f['turn'][1], 3)
+        names = [x['name'] for x in f['items']]
+        self.assertTrue({'对面副露', '巡目'} <= set(names), names)
+        self.assertAlmostEqual(f['base'] + sum(x['value'] for x in f['items']), f['total'], 5)
+        hot = [k for k in self.a.V if (self.a._info(k)[2])]
+        self.assertGreater(len(hot), 1)
+        safe = [self.a.safe(*k)['safe'] for k in hot]                 # 试算“如果是现物”，指的也是副露的那家
+        self.assertTrue(any(safe))
+        self.assertTrue(all(set(x['who']) <= set(self.a._info(k)[2]) for k, x in zip(hot, safe) if x))
+
+    def test_关掉以后和以前一样(self):
+        b = Analysis(self.text, 2, flow=False, threat=False)
+        self.addCleanup(b.close)
+        self.assertEqual((b.opts, self.a.opts), ({'flow': False, 'threat': False}, {'flow': True, 'threat': True}))
+        self.assertTrue(all(b._info(k)[1] for k in b.V))              # 只剩有人立直的手
+        self.assertEqual(set(b.V), {k for k in self.a.V if self.a._info(k)[1]})
+        d = b.detail(*self.AT)
+        self.assertEqual((d['threat'], d['factors']), ([], None))
+        for k in b.V:
+            old, new = b.V[k], self.a.V[k]
+            self.assertEqual(old['F'], [x for x in new['F'] if x != '巡目' and not x.endswith('副露')])
+            self.assertNotIn('turn', b.detail(*k)['factors'])
+            for x, y in zip(b.T[k][0]['combos'], self.a.T[k][0]['combos']):      # 不拆的结果就是拆开的前一段
+                self.assertAlmostEqual(x, y, delta=1e-3)
+        c = b.compare(*self.AT, *list(b.decisions[self.AT]['q'])[:2], wait=60)
+        self.assertFalse([x for x in c['items'] if x['name'] == '巡目' or x['name'].endswith('副露')])
+        self.assertNotIn('巡目', d['table']['strippable'])
+
+    def test_以前的记录照旧(self):
+        """0.4.0 存的记录没有 opts，要素表里也没有新要素：照原样显示，不重算，也不说找不到 AI"""
+        from app import history
+        home = tempfile.TemporaryDirectory(prefix='nazekiru-history-')
+        self.addCleanup(home.cleanup)
+        with _home(home.name):
+            b = Analysis(self.text, 2, remember=True, flow=False, threat=False)
+            one, at = b.overview(), next(iter(b.factors))
+            detail = b.detail(*at)
+            b.close()
+            x = history.load(b.id)
+            self.assertEqual(x.pop('opts'), {'flow': False, 'threat': False})
+            with mock.patch.object(models, 'engine', lambda e: self.fail('回看时不该载入 AI')):
+                c = Analysis(x['record'], x['seat'], saved=x)
+            self.addCleanup(c.close)
+            self.assertEqual(json.dumps(c.overview(), default=float), json.dumps(one, default=float))
+            self.assertEqual(json.dumps(c.detail(*at), default=float), json.dumps(detail, default=float))
+            c.close()
+            d = Analysis(self.text, 2, remember=True)                 # 新存的记得当时开着
+            d.close()
+            self.assertEqual(history.load(d.id)['opts'], {'flow': True, 'threat': True})
+
+    def test_改条件重跑里的两种新改动(self):
+        c = self.a.detail(*self.AT)['candidates']
+        go = lambda *edits: self.a.whatif(*self.AT, [c[0]['act']], [c[1]['act']], [{'name': 'x', 'edits': list(edits)}])['cases'][0]
+        n = self.a.detail(*self.AT)['factors']['turn']
+        for e in ({'op': 'closed', 'who': '对面'}, {'op': 'earlier', 'turns': n[0] - n[1]}, {'op': 'strip', 'names': ['对面副露', '巡目']}):
+            self.assertIn('total', go(e), e)
+        both = go({'op': 'closed', 'who': '对面'}, {'op': 'earlier', 'turns': n[0] - n[1]})
+        self.assertAlmostEqual(both['total'], go({'op': 'strip', 'names': ['对面副露', '巡目']})['total'], delta=1e-3)       # 两种写法是同一件事
+        for e, word in (({'op': 'closed', 'who': '自家'}, '没有副露'), ({'op': 'earlier', 'turns': 40}, '最多只能当作早'), ({'op': 'earlier', 'turns': 0}, 'turns')):
+            bad = go(e)
+            self.assertIn(word, bad['error'], e)
+            self.assertIsNone(re.search('[一-鿿]', bad['error'].to('en')), bad['error'].to('en'))
+
+    def test_界面传来的开关(self):
+        s = make_server(0)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        self.addCleanup(lambda: [analyses.popitem()[1].close() for _ in list(analyses)])
+
+        def post(path, body):
+            c = http.client.HTTPConnection('127.0.0.1', s.server_address[1], timeout=120)
+            c.request('POST', path, json.dumps(body), {'Content-Type': 'application/json'})
+            x = json.loads(c.getresponse().read())
+            c.close()
+            return x
+        o = post('/api/analyses', {'demo': True, 'seat': 2, 'flow': False, 'threat': False})
+        self.assertEqual(o['opts'], {'flow': False, 'threat': False})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {'flow': True, 'threat': False})['opts'], {'flow': True, 'threat': False})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {})['opts'], {'flow': True, 'threat': True})      # 不写就是开着
+
+
 class _Broken:
     """测试用的 AI：平时和主 AI 一样，ok 关掉后一算就出意外错误（显存不足之类）"""
     kind = 'miai'
@@ -952,6 +1068,22 @@ class 真实的其他AI(unittest.TestCase):
         p = [np.exp(q - q.max(1, keepdims=True)) for q in Q]
         p = [x / x.sum(1, keepdims=True) for x in p]
         self.assertLess(abs(p[2] - p[0]).sum(), abs(p[1] - p[0]).sum() / 2)
+
+    def test_去掉副露和巡目后的局面都能算(self):
+        import numpy as np
+        from mortal_net import gaps
+        a = 有副露的牌谱(self)
+        q = a.V[4, 78]
+        self.assertTrue({'对面副露', '巡目'} <= set(q['F']))
+        i = {f: 1 << n for n, f in enumerate(q['F'])}
+        some = [q['all'][k] for k in (0, i['对面副露'], i['巡目'], i['对面副露'] | i['巡目'])]
+        for e in self.entries:
+            if e['need'] or e['problem'] or e.get('players', 4) != 4:
+                continue
+            with _home(self.home):
+                self.addCleanup(models.forget, e['kind'])
+                mean, _ = gaps(service.engine().scores(some, models.engine(e)), [(q['a'], q['b'])] * len(some))
+                self.assertTrue(np.isfinite(mean).all(), (e['name'], mean))
 
     def test_合法动作一致(self):
         import json as j

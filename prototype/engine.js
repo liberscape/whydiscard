@@ -1,5 +1,6 @@
 'use strict';
 // 三人麻将的牌谱走 lib/sanma.js，输出的写法相同（prep 多一个 players: 3），后面的步骤不用分两套
+// strip、table 的每一手可以带 flow: false，不拆“某家副露”和“巡目”
 // 命令：prep <牌谱> <座位> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
 const fs = require('fs'),
   C = require('./lib/core'),
@@ -57,7 +58,8 @@ else if (cmd == 'prep') {
             danger: d(t),
           };
         }
-        info[n - 1] = { i, tiles: T, riichi: C.riichiSeats(w, l).length, text: render(w, l) };
+        const lz = C.riichiSeats(w, l).length;
+        info[n - 1] = { i, tiles: T, riichi: lz, ...(lz ? {} : { open: X.threats(w, l).map(k => X.REL[(k - l + 4) % 4]) }), text: render(w, l) };
       });
       return { name: r.name, l, id: j.id, ev: j.ev, map, info, result: r.res };
     })),
@@ -85,15 +87,15 @@ else if (cmd == 'prep') {
     const out = [];
     for (const q of req) {
       const [v, l] = at(q),
-        { F, strip } = E.factors(v, l),
+        { F, strip, turn } = E.factors(v, l, q.flow),
         built = buildCombos(F, strip);
-      out.push({ ...q, F: built.F, all: built.all, ...(built.skipped.length ? { skipped: built.skipped } : {}) });
+      out.push({ ...q, F: built.F, all: built.all, ...(built.skipped.length ? { skipped: built.skipped } : {}), ...(built.F.includes('巡目') ? { turn } : {}) });
     }
     wr(c, out);
   } else if (cmd == 'table')
     wr(
       c,
-      req.map(q => E.table(...at(q))),
+      req.map(q => E.table(...at(q), q.flow)),
     );
   else if (cmd == 'safe')
     wr(

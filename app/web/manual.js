@@ -12,11 +12,14 @@ export function riverSlots(table) {
   return table.seats.slice(1).flatMap(s => s.river.flatMap((x, n) => x.called ? [] : [`${s.rel}|${n}|${x.t}`]));
 }
 
+/** 鸣过牌的别家。只有暗杠的不算 */
+const callers = table => table.seats.filter((s, i) => i && s.melds.some(m => !m.some(x => x.back))).map(s => s.rel);
+
 /** 当前局面可用的手动改动列表（第 1 巡全部牌河为空时隐藏“换牌河里一张牌”，避免生成 NaN） */
 export function availableOps(d, three) {
   const hasRiichi = d.table.seats.some((s, i) => i && s.riichi);
-  const hasRiver = riverSlots(d.table).length > 0;
-  return Object.keys(OPS).filter(k => (k === 'unriichi' ? hasRiichi : k === 'river' ? hasRiver : k !== 'kita' || three));
+  const hasRiver = riverSlots(d.table).length > 0, can = { unriichi: hasRiichi, river: hasRiver, kita: three, closed: callers(d.table).length > 0, earlier: d.turn > 1 };
+  return Object.keys(OPS).filter(k => can[k] !== false);
 }
 
 // 每种改动：[名称, 参数控件, 从控件取参数, 写成一句话]
@@ -52,6 +55,18 @@ export const OPS = {
     (d, three) => `${T('指示牌改成')} ${pick('indicator', swappable(three), label)}`,
     v => ({ indicator: v('indicator') }),
     e => T('宝牌指示牌换成 {tile}', { tile: label(e.indicator) }),
+  ],
+  closed: [
+    () => T('去掉某家的副露'),
+    d => pick('who', callers(d.table), x => T(x)),
+    v => ({ who: v('who') }),
+    e => T('去掉{who}的副露', { who: T(e.who) }),
+  ],
+  earlier: [
+    () => T('当作更早的巡目'),
+    d => pick('turns', Array.from({ length: Math.min(9, d.turn - 1) }, (_, i) => i + 1), n => T('早 {n} 巡', { n }), Math.min(3, d.turn - 1)),
+    v => ({ turns: +v('turns') }),
+    e => T('当作早 {n} 巡', { n: e.turns }),
   ],
   kita: [
     () => T('改拔北的次数'),

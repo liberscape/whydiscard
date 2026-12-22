@@ -164,12 +164,12 @@ def shapley(v, k):
     return s
 
 
-def pick(P, D):
-    """选出要拆解的手：他家立直、自己没立直、进攻牌和安全牌有取舍"""
+def pick(P, D, threat=True):
+    """选出要拆解的手：他家立直、自己没立直、进攻牌和安全牌有取舍。threat：没有人立直时，有一家副露三组以上的也算（info 的 open 是哪几家）"""
     out = []
     for d in D:
         info = P['rounds'][d['round']]['info'].get(str(d['event'])) or {}
-        if not info or not info['riichi'] or max(d['actual'], d['best']) > 37:
+        if not info or not (info['riichi'] or (threat and info.get('open'))) or max(d['actual'], d['best']) > 37:
             continue  # 杠、和、流局没有可比的进张和危险度
         T = info['tiles']
         nm = lambda a: ACT[RED.get(a, a)]
@@ -192,7 +192,8 @@ def pick(P, D):
 
 def strip(prep_file, pos, tmp):
     """每一手能剥离的要素 q['F']，和剥离它们的全部组合 q['all']（第 0 个是原局面，最后一个全部去掉）。和 AI 无关。
-    剥离出来的局面不合法时 all 是 None"""
+    剥离出来的局面不合法时 all 是 None。F 里有“巡目”时，q['turn'] 是 [现在第几巡, 当作第几巡]。
+    pos 的每一手可以带 flow: False，不拆“某家副露”和“巡目”；它们总是排在 F 的最后，所以不拆的结果就是拆开的前一段"""
     f1, f2 = os.path.join(tmp, 'pos.json'), os.path.join(tmp, 'var.json')
     dump(f1, pos)
     node('strip', prep_file, f1, f2)
@@ -275,7 +276,7 @@ def decompose(prep_file, pos, tmp, ais=None):
 
 
 def safer(prep_file, pos, tmp):
-    """pos：[{round, event, tile, keep}]。每一手给出“tile 如果是立直家的现物”的几种局面 all，和原来还不是现物的是哪几家 who。
+    """pos：[{round, event, tile, keep}]。每一手给出“tile 如果是对方（立直家；没有人立直时是副露三组以上的那家）的现物”的几种局面 all，和原来还不是现物的是哪几家 who。
     做不到（已经是现物、牌河没有能换的牌、改完不合法）时 all 是空的"""
     f1, f2 = os.path.join(tmp, 'safe-in.json'), os.path.join(tmp, 'safe-out.json')
     dump(f1, pos)

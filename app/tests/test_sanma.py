@@ -93,6 +93,7 @@ class 三人示例牌谱(unittest.TestCase):
             self.assertAlmostEqual(g['base'] + sum(x['value'] for x in g['items']), f['total'], 5)
         self.assertTrue({'自己拔的北', '立直家拔的北', '下家立直', '上家立直'} <= names)
         self.assertNotIn('对面立直', names)
+        self.assertIn('巡目', names)
 
     def test_自选对比可以选拔北(self):
         n = 0
@@ -115,13 +116,14 @@ class 三人示例牌谱(unittest.TestCase):
         one = self.try_({'op': 'kita', 'who': north['rel'], 'count': 0})
         self.assertGreater(abs(one['change']), 0)
         self.assertAlmostEqual(one['total'], self.try_({'op': 'kita', 'who': north['rel'], 'count': north['kita']})['total'] + one['change'], 3)      # 改成原来的次数等于没改
-        for e in ({'op': 'flat_scores'}, {'op': 'round_start'}, {'op': 'unriichi', 'who': '上家'}, {'op': 'dora', 'indicator': '1m'}, {'op': 'strip', 'names': ['立直家拔的北']},
+        for e in ({'op': 'flat_scores'}, {'op': 'round_start'}, {'op': 'unriichi', 'who': '上家'}, {'op': 'dora', 'indicator': '1m'}, {'op': 'strip', 'names': ['立直家拔的北']}, {'op': 'earlier', 'turns': 1},
                   {'op': 'scores', 'values': [t['startScores'][0] + 5000, t['startScores'][1] - 5000, t['startScores'][2]]}):
             self.assertIn('total', self.try_(e), e)
 
     def test_不合法的改动说清楚原因(self):
         for e, word in (({'op': 'kita', 'who': '自家', 'count': 4}, '只能改少'), ({'op': 'kita', 'who': '上家', 'count': 5}, 'count'), ({'op': 'kita', 'who': '对面', 'count': 0}, 'who'),
-                        ({'op': 'dora', 'indicator': '5m'}, '没有 5万'), ({'op': 'dora', 'indicator': 'x'}, '有效的牌'), ({'op': 'unriichi', 'who': '下家'}, '没有立直'),
+                        ({'op': 'dora', 'indicator': '5m'}, '没有 5万'), ({'op': 'dora', 'indicator': 'x'}, '有效的牌'), ({'op': 'unriichi', 'who': '下家'}, '没有立直'), ({'op': 'closed', 'who': '自家'}, '没有副露'),
+                        ({'op': 'earlier', 'turns': 50}, '巡'),
                         ({'op': 'scores', 'values': [25000] * 4}, '三个整数'), ({'op': 'scores', 'values': [30000] * 3}, '合计应为'), ({'op': 'hand', 'from': '9m', 'to': '1p'}, None)):
             bad = self.try_(e)
             if word is None:

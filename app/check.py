@@ -43,6 +43,7 @@ LEX = {
         'cause': r'因为|所以|原因|关键|主要|决定|导致|使得|推动|理由成立|影响最大|影响很大|影响明显|起了|起作用|支持进攻|支持防守|让你|让 ?AI|更应该',
         'kita_dora': r'拔北(?:带来|算|给)?的?宝牌|拔的北.{0,6}宝牌|北风宝牌',
         'alias': {'点数状况': ('点数',), '接近终局': ('终局',), '手里的宝牌': ('宝牌',), '自己是亲家': ('自己是亲', '你是亲'), '立直家是亲家': ('立直家是亲',),
+                  '下家副露': ('下家的副露', '下家鸣牌'), '对面副露': ('对面的副露', '对面鸣牌'), '上家副露': ('上家的副露', '上家鸣牌'),
                   '自己拔的北': ('你拔的北', '你拔北', '自己拔北'), '立直家拔的北': ('立直家拔北', '下家拔的北', '上家拔的北', '对手拔的北')},
         'sentence': r'[。；！？\n]', 'clause': r'[，,、：]', 'follow': r'这|它|是', 'gap': 8, 'none': r'没有找到|没找到|看不出',
     },
@@ -61,6 +62,8 @@ LEX = {
         'alias': {'点数状况': ('scores', 'your score', 'score situation', 'point situation', 'points', 'third place', 'placement'), '接近终局': ('near the end', 'end of the game', 'late in the game', 'endgame'), '手里的宝牌': ('dora',),
                   '自己是亲家': ('you are dealer', 'you are the dealer', 'your dealership', 'being dealer'), '立直家是亲家': ('riichi player is dealer', 'riichi player is the dealer', "dealer's riichi"),
                   '下家立直': ("shimocha's riichi", 'riichi from shimocha'), '对面立直': ("toimen's riichi", 'riichi from toimen'), '上家立直': ("kamicha's riichi", 'riichi from kamicha'),
+                  '下家副露': ("shimocha's open hand", "shimocha's melds", 'calls from shimocha', 'calls by shimocha'), '对面副露': ("toimen's open hand", "toimen's melds", 'calls from toimen', 'calls by toimen'),
+                  '上家副露': ("kamicha's open hand", "kamicha's melds", 'calls from kamicha', 'calls by kamicha'), '巡目': ('late in the hand', 'late in the round', 'how late it is', 'late turn', 'number of turns'),
                   '自己拔的北': ('the kita you', 'norths you'), '立直家拔的北': ("opponent's kita", "shimocha's kita", "kamicha's kita")},
         'sentence': r'(?<!\d)\.|\.(?!\d)|[;!?\n]', 'clause': r',|:|—| but | while | whereas ', 'follow': r'(?:this|it|that|which|and this|and it)\b', 'gap': 24,
         'none': r"no clear (?:reason|cause)|(?:not|n't|n’t|no) (?:\w+ )?(?:find|found|tell|explain)|(?:reason|cause) (?:was )?(?:not )?found",
@@ -79,6 +82,7 @@ LEX = {
         'kita_dora': r'北抜き(?:による|の)?ドラ|抜いた北(?:による|の)?ドラ|北のドラ',
         'alias': {'点数状况': ('点数',), '接近终局': ('終局', 'オーラス'), '手里的宝牌': ('ドラ',), '自己是亲家': ('自分が親', 'あなたが親'), '立直家是亲家': ('リーチ者が親', '親リーチ', '親のリーチ'),
                   '下家立直': ('下家のリーチ', '下家リーチ'), '对面立直': ('対面のリーチ', '対面リーチ'), '上家立直': ('上家のリーチ', '上家リーチ'),
+                  '下家副露': ('下家の鳴き', '下家の仕掛け'), '对面副露': ('対面の鳴き', '対面の仕掛け'), '上家副露': ('上家の鳴き', '上家の仕掛け'), '巡目': ('巡目が深', '深い巡目', '巡目の影響', '終盤'),
                   '自己拔的北': ('あなたの北抜き', '自分が抜いた北', 'あなたが抜いた北'), '立直家拔的北': ('リーチ者が抜いた北', '下家の北抜き', '上家の北抜き')},
         'sentence': r'[。；！？\n]', 'clause': r'[、，,：]', 'follow': r'これ|それ|この|その', 'gap': 10, 'none': r'見つか(?:ら|りません)|見当たら|分から|わから|判断でき',
     },
@@ -194,6 +198,7 @@ def check_text(text, facts, lang='zh', said=''):
 
 def _check_factors(text, facts, lang, clear_thr=CLEAR):
     lex, values, weak = LEX[lang], {}, []
+    text = re.sub(r'\d+\s*巡目', ' ', text)               # “12巡目”说的是现在第几巡，不是“巡目”这个要素。数字在前面已经查过了
     for x in facts.get('要素表', {}).get('各项', []):
         values.setdefault(str(x['要素']), []).extend([x['影响'], x['只去掉它后的合计']])
         if not x['是否明显'] and '注意' not in x:          # 有“注意”的：平均不明显，但只去掉它时变化明显，可以说它起了作用

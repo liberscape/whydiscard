@@ -2,7 +2,8 @@
 // 改牌谱。两层：内部事件层（牌、立直）和 mjai 层（点数、亲家、场次）。所有结果必须过 validate。
 const C = require('./core'),
   { M } = C,
-  { toMjai } = require('./mjai'),
+  { toMjai, T } = require('./mjai'),
+  W = require('./flow'),
   { nm } = require('./render'),
   { rng, newest, pickDealerShift } = require('./common');
 const REL = ['自家', '下家', '对面', '上家'];
@@ -10,14 +11,19 @@ const IN = x => {
   const z = { E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' };
   return z[x] || (x.length == 3 ? x[1] + '0' : x[1] + x[0]);
 }; // mjai 牌名 -> 内部
-// 朴素危险度（对所有立直家取最大）：0 现物，1-3 较安全（字牌/筋），4-9 无筋，越大越危险
+/** 在进攻的是哪几家：立直的；没有人立直时，是副露三组以上的（多半已经听牌） */
+function threats(v, l) {
+  const rs = C.riichiSeats(v, l).map(x => x[0]);
+  return rs.length ? rs : [1, 2, 3].map(k => (l + k) % 4).filter(k => v.filter(m => m.fulou && m.fulou.l == k).length >= W.THREAT);
+}
+// 朴素危险度（对在进攻的各家取最大）：0 现物，1-3 较安全（字牌/筋），4-9 无筋，越大越危险
 function danger(v, l) {
   const s = C.seatPlayer(C.Seat, v, l),
-    cnt = C.seenCount(v, l);
+    cnt = C.seenCount(v, l),
+    who = threats(v, l);
   return x => {
     let m = 0;
-    for (let k = 0; k < 4; k++) {
-      if (k == l || !s.lz[k]) continue;
+    for (const k of who) {
       const g = s.gen[k];
       let d;
       if (g.has(x)) d = 0;
@@ -70,8 +76,18 @@ const flat = j =>
     e.scores = [a, a, a, a];
     return e;
   });
+/** 自己手里有哪几种牌；切掉任何一张之后的全部进张（轮到别人时是现在的进张）。mjai 写法 */
+function hold(p) {
+  const own = C.SU.flatMap(s => p.shoupai._bingpai[s].flatMap((n, i) => (i && n ? [T(s + i)] : []))),
+    ds = p.get_dapai(p.shoupai) || [],
+    hands = ds.length ? ds.map(x => p.shoupai.clone().dapai(x.slice(0, 2))) : [p.shoupai];
+  return [own, [...new Set(hands.flatMap(h => M.Util.tingpai(h) || []))].map(T)];
+}
+/** 在 mjai 事件上改：f(从 start_kyoku 起的事件) → 事件或 null */
+const onEvents = (j, f) => (ev => ev && { id: j.id, ev: [j.ev[0], ...ev] })(f(j.ev.slice(1)));
 // ---- 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 ----
-function factors(v, l) {
+// more：要不要连“某家副露”和“巡目”一起算（设置里能关）。它们总是排在最后，所以不算它们的结果就是前面那几种组合
+function factors(v, l, more = true) {
   const q = v[0].qipai,
     rs = C.riichiSeats(v, l).map(x => x[0]);
   const p = C.seatPlayer(M.Player, v, l),
@@ -92,6 +108,9 @@ function factors(v, l) {
   const meldTiles = p.shoupai._fulou.flatMap(f => (f.match(/\d/g) || []).map(d => C.idx(f[0] + d)));
   const own = t => B['mpsz'[(t / 9) | 0]][(t % 9) + 1] || meldTiles.includes(t);
   if (ds.some(own) || B.m[0] || B.p[0] || B.s[0] || p.shoupai._fulou.some(m => /0/.test(m))) F.push('手里的宝牌');
+  const j0 = more && toMjai(v, l),
+    extra = more ? W.flow(j0.ev.slice(1), j0.id, 4, ...hold(p), s => REL[(s - j0.id + 4) % 4]) : { F: [], turn: null };
+  F.push(...extra.F);
   const strip = S => {
     let m = v;
     if (S.includes('手里的宝牌')) {
@@ -104,12 +123,13 @@ function factors(v, l) {
         for (const e of m) if (e.dapai && e.dapai.l == s) e.dapai.p = e.dapai.p.replace('*', '');
     if (C.ok(m, l)) return null;
     let j = toMjai(m, l);
+    if (extra.F.some(f => S.includes(f)) && !(j = onEvents(j, ev => extra.strip(ev, S)))) return null;
     if (S.includes('点数状况')) j = flat(j);
     if (S.includes('自己是亲家') || S.includes('立直家是亲家')) j = shiftSeats(j, k1);
     if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4);
     return j;
   };
-  return { F, strip };
+  return { F, strip, ...(extra.turn ? { turn: extra.turn } : {}) };
 }
 // ---- 自由改动：给 LLM 用的接口。edits 为数组，牌用 mjai 写法（3m 5pr E S W N P F C）----
 //  {op:'river', who:'对面', index:3, to:'3p'}   把某家牌河第 index 张(0起,含被鸣走的)换成 to
@@ -117,18 +137,22 @@ function factors(v, l) {
 //  {op:'dora', indicator:'5m'}                 改第一张宝牌指示牌
 //  {op:'scores', values:[自家,下家,对面,上家]}    改开局点数，合计须为 100000-供托
 //  {op:'unriichi', who:'上家'} / {op:'flat_scores'} / {op:'round_start'}(挪到本场风第1局)
+//  {op:'closed', who:'对面'}                    当作某家没有鸣过牌（几组都行，暗杠不算）
+//  {op:'earlier', turns:3}                     当作还早几巡：手牌、进张和每张牌的安全程度都不变
 //  {op:'strip', names:['点数状况','接近终局']}  剥离标准要素，名字须是 factors() 列出的；不能和别的改动混用
 // 参数写错必须报错：否则会悄悄改到别家或改出别的牌，结论就错了
 const tileOk = x => /^([1-9][mps]|5[mps]r|[ESWNPFC])$/.test(x);
 function check(e, v, l) {
   const need = { river: ['to'], hand: ['from', 'to'], dora: ['indicator'] }[e.op] || [];
   for (const k of need) if (!tileOk(e[k])) throw Error(`${k} 不是有效的牌：${e[k]}（写法如 3m、5pr、E）`);
-  if (e.op == 'river' || e.op == 'unriichi') {
+  if (e.op == 'river' || e.op == 'unriichi' || e.op == 'closed') {
     if (!REL.includes(e.who)) throw Error(`who 只能是 ${REL.join('、')}，收到 ${e.who}`);
   }
   if (e.op == 'river' && !(Number.isInteger(e.index) && e.index >= 0)) throw Error('index 要从 0 开始的整数');
   if (e.op == 'unriichi' && !C.riichiSeats(v, l).some(([s]) => s == (l + REL.indexOf(e.who)) % 4))
     throw Error(e.who + '没有立直，不用去掉');
+  if (e.op == 'closed' && !(e.who != '自家' && v.some(m => m.fulou && m.fulou.l == (l + REL.indexOf(e.who)) % 4))) throw Error(e.who + '没有副露，不用去掉');
+  if (e.op == 'earlier' && !(Number.isInteger(e.turns) && e.turns > 0)) throw Error('turns 要大于 0 的整数');
   if (e.op == 'scores' && !(Array.isArray(e.values) && e.values.length == 4 && e.values.every(Number.isInteger)))
     throw Error('values 要有自家、下家、对面、上家四个整数');
   if (e.op == 'scores') {
@@ -202,13 +226,16 @@ function apply(v, l, edits) {
     else if (e.op == 'unriichi') {
       const k = (l + REL.indexOf(e.who)) % 4;
       for (const x of m) if (x.dapai && x.dapai.l == k) x.dapai.p = x.dapai.p.replace('*', '');
-    } else if (['scores', 'flat_scores', 'round_start'].includes(e.op)) late.push(e);
+    } else if (['scores', 'flat_scores', 'round_start', 'closed', 'earlier'].includes(e.op)) late.push(e);
     else throw Error('不认识的改动 ' + e.op);
   }
   const w = C.ok(m, l);
   if (w) throw Error('改出来的牌谱不合法：' + w.replace(/[mps]\d|z[1-7]/g, nm));
   let j = toMjai(m, l);
+  const flow = late.filter(e => e.op == 'closed' || e.op == 'earlier');
+  if (flow.length) j = onEvents(j, ev => rewind(ev, j.id, 4, ...hold(C.seatPlayer(M.Player, m, l)), flow, REL));
   for (const e of late) {
+    if (flow.includes(e)) continue;
     if (e.op == 'flat_scores') j = flat(j);
     else if (e.op == 'round_start') j = shiftRound(j, (4 - v[0].qipai.jushu) % 4);
     else {
@@ -225,15 +252,32 @@ function apply(v, l, edits) {
   }
   return j;
 }
-// 如果 tile 是每个立直家的现物：在还没现物的立直家牌河里换掉一张。换哪一张会带来一点波动，所以给出几种换法，由调用方取平均。
+/** 自由改动里的“某家没有鸣过牌”和“还早几巡”。三人麻将也用 */
+function rewind(ev, me, n, own, need, edits, rel) {
+  let out = ev;
+  for (const e of edits.filter(x => x.op == 'earlier')) {
+    const from = W.turnOf(out, me),
+      p = W.planEarlier(out, me, n, own, need, Math.max(1, from - e.turns), 1);
+    if (!p || p.from - p.to < e.turns) throw Error(p ? `这一手最多只能当作早 ${p.from - p.to} 巡` : '这一手没法当作更早的巡目');
+    out = W.earlier(out, p, me, n);
+  }
+  for (const e of edits.filter(x => x.op == 'closed')) {
+    const s = (me + rel.indexOf(e.who)) % n,
+      f = W.planClosed(out, me, s, n, own, need);
+    if (!f) throw Error(e.who + '的副露在这一手里没法干净地去掉');
+    out = W.closed(out, me, s, n, f);
+  }
+  if (!W.sound(ev, out, me, n)) throw Error('改完以后牌山的牌不够了');
+  return out;
+}
+// 如果 tile 是每个进攻的家（见 threats）的现物：在还没现物的那几家牌河里换掉一张。换哪一张会带来一点波动，所以给出几种换法，由调用方取平均。
 // keep：另一边的牌。它们和同筋的牌不能换掉，否则另一边的安全程度也跟着变，就看不出是哪件事的作用了
 function safer(v, l, tile, keep, most = 3) {
   const t = C.idx(IN(tile)),
     kept = keep.filter(tileOk).map(x => C.idx(IN(x))),
     s = C.seatPlayer(C.Seat, v, l),
-    who = C.riichiSeats(v, l)
-      .map(x => x[0])
-      .filter(k => !s.gen[k].has(t));
+    riichi = C.riichiSeats(v, l).length > 0,
+    who = threats(v, l).filter(k => !s.gen[k].has(t));
   const near = x => kept.some(y => x == y || (x < 27 && y < 27 && ((x / 9) | 0) == ((y / 9) | 0) && Math.abs(x - y) == 3));
   const slots = who.map(k => v.flatMap((m, i) => (m.dapai && m.dapai.l == k && !/\*/.test(m.dapai.p) && !C.called(v, i) && !near(C.idx(m.dapai.p)) ? [i] : [])));
   const all = [];
@@ -249,7 +293,7 @@ function safer(v, l, tile, keep, most = 3) {
     }
   }
   // 多家立直且各换一张撞到 4 张上限（或某家没有可换牌）时：退而在全部立直宣言之后的任意别家打牌里只换 1 张（立直后共同现物）
-  if (who.length > 1 && !all.length) {
+  if (riichi && who.length > 1 && !all.length) {
     const after = Math.max(...who.map(k => v.findIndex(m => m.dapai && m.dapai.l == k && /\*/.test(m.dapai.p))));
     const shared = v.flatMap((m, i) => (i > after && m.dapai && m.dapai.l != l && !/\*/.test(m.dapai.p) && !C.called(v, i) && !near(C.idx(m.dapai.p)) ? [i] : []));
     const seen = new Set();
@@ -264,4 +308,4 @@ function safer(v, l, tile, keep, most = 3) {
   }
   return { who: who.map(k => REL[(k - l + 4) % 4]), all };
 }
-module.exports = { factors, apply, danger, safer, newest, REL, rng };
+module.exports = { factors, apply, rewind, hold, threats, danger, safer, newest, REL, rng };

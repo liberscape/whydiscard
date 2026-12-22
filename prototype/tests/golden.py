@@ -6,7 +6,7 @@ import os, sys, tempfile
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, H)
-from run import analyze, given, whatif
+from run import analyze, given, shapley, strip, whatif
 
 OWN = os.path.join(os.path.dirname(H), 'private', 'sample', 'golden_private.py')
 bad = 0
@@ -51,9 +51,17 @@ with tempfile.TemporaryDirectory() as t:  # 2026-12-19 定的基准
     g = given(q['combos'], q['F'])
     for k, got, v in (('含立直的局面', g['base'], -2.325), ('点数状况', g['shapley']['点数状况'], 3.363), ('没有立直', g['without'], 7.483), ('放在一起比的点数状况', q['shapley']['点数状况'], 1.752)):
         ck('示例 (7, 20) 立直前提 ' + k, got, v)
+    # 2026-12-22 拆出“某家副露”和“巡目”：合计不变；不拆时的各种局面就是拆开时的前一段，一个字都不差
+    for k, turn, want in ((3, 74), [9, 6], {'对面副露': -1.44, '手里的宝牌': 2.16, '巡目': -0.16}), ((7, 86), [11, 6], {'巡目': 2.06, '下家立直': 0.87}):
+        ck(f'示例 {k} 比的是哪两巡', T[k]['turn'], turn)
+        for n, v in want.items():
+            ck(f'示例 {k} {n}', T[k]['shapley'][n], v)
+    pos = [{k: q[k] for k in ('round', 'event')} for q in F]
+    new, old = strip(f, pos, t), strip(f, [{**p, 'flow': False} for p in pos], t)
+    ck('不拆副露和巡目时和以前一样', [q['F'] == p['F'][: len(q['F'])] and q['all'] == p['all'][: len(q['all'])] and not any(x == '巡目' or x.endswith('副露') for x in q['F']) for q, p in zip(old, new)], [True] * len(pos))
 if os.path.exists(OWN):
     import runpy
 
-    runpy.run_path(OWN, {'ck': ck, 'analyze': analyze, 'whatif': whatif})
+    runpy.run_path(OWN, {'ck': ck, 'analyze': analyze, 'whatif': whatif, 'shapley': shapley})
 print('\n全部通过' if not bad else f'\n{bad} 项失败')
 sys.exit(bool(bad))

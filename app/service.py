@@ -212,14 +212,16 @@ def parse_record(text):
 
 
 class Analysis:
-    def __init__(self, text, seat, ais=None, remember=False, saved=None):
+    def __init__(self, text, seat, ais=None, remember=False, saved=None, flow=True, threat=True):
         """ais：要用的 AI（models 的条目），第一个是主 AI；不给就按设置。
+        flow：把“某家副露”和“巡目”也拆开。threat：没有人立直时，有一家副露三组以上的也算攻防难局。回看时用当时的（以前存的没有，算作都关着）
         remember：存进牌谱记录。saved：history.load() 读回来的内容，有它就不重新评估"""
         self.players = parse_record(text)['players']
         if isinstance(seat, bool) or seat not in range(self.players):
             raise UserError(T('请选择自己是哪一家。'))
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
+        self.opts = {k: bool((saved.get('opts') or {}).get(k)) for k in ('flow', 'threat')} if saved is not None else {'flow': bool(flow), 'threat': bool(threat)}
         self._saving, self._saved_at = threading.Lock(), 0.
         self._measuring = threading.Lock()
         self._dir = tempfile.TemporaryDirectory(prefix=f'nazekiru-{os.getpid()}-', ignore_cleanup_errors=True)
@@ -315,7 +317,8 @@ class Analysis:
         """有攻防取舍的手，以及剥离要素后的各种局面"""
         import gamectx
         with _node_errors():
-            self.V = {(q['round'], q['event']): q for q in run.variants(self.prep, run.pick(self.P, self.D), self.tmp)}
+            pos = [{**p, 'flow': self.opts['flow']} for p in run.pick(self.P, self.D, self.opts['threat'])]
+            self.V = {(q['round'], q['event']): q for q in run.variants(self.prep, pos, self.tmp)}
         for q in self.V.values():                                  # 会看前几局的 AI（RiichiLM）要用；换了座位、局数的局面，前几局跟着换
             for j in q['all']:
                 j['prefix'] = gamectx.for_case(self.P, q['round'], j)
@@ -327,7 +330,7 @@ class Analysis:
             import gamectx
             reach = self._after_reach(*key)                        # “立直时切哪张”：退回宣言之前剥离，再接上宣言
             with _lock, _node_errors():
-                q = load().strip(self.prep, [{'round': key[0], 'event': key[1] - reach}], self.tmp)[0]
+                q = load().strip(self.prep, [{'round': key[0], 'event': key[1] - reach, 'flow': self.opts['flow']}], self.tmp)[0]
                 if not q['all']:
                     raise UserError(T('剥离要素后的局面不合法，这一手没法拆解。'))
                 for j in q['all']:
@@ -385,7 +388,7 @@ class Analysis:
                     'place': 1 + sum((-end[i], east(i)) < (-end[0], east(0)) for i in range(1, self.players)), 'players': self.players,
                     'total': o['total'], 'same': o['same'], 'ais': [a['short'] for a in o['ais']], 'left': left, 'asked': sum(map(len, answers.values())),
                 }, {
-                    'id': self.id, 'time': self.made, 'seat': self.seat, 'record': self.record(), 'names': self.names,
+                    'id': self.id, 'time': self.made, 'seat': self.seat, 'record': self.record(), 'names': self.names, 'opts': self.opts,
                     'ais': [{k: e.get(k) for k in keep} for e in self.ais], 'decisions': self.D, 'tables': tables, 'scores': scores, 'safe': [[*k, v] for k, v in list(self.S.items())],
                     'answers': {f'{r},{e}': v for (r, e), v in answers.items()}, 'trace': frozen(self.trace),
                 })
@@ -437,7 +440,7 @@ class Analysis:
         return top if abs(gap) >= 3 and top != 'reach' else None
 
     def measure(self, items):
-        """“这张牌如果是立直家的现物，合计会变成多少”，用来看拦住它的是不是危险。只用主 AI。items：[(手, a, b)]，一起算更快。
+        """“这张牌如果是对方的现物，合计会变成多少”（对方：立直家；没有人立直时是副露三组以上的那家），用来看拦住它的是不是危险。只用主 AI。items：[(手, a, b)]，一起算更快。
         它不进要素表：和别的要素放在一起比，它也会像立直一样几乎总排第一"""
         import gamectx
         run = load()
@@ -641,7 +644,7 @@ class Analysis:
                    'dealin': x['end'].get('dealin')} for x in self.R]
         return {'id': self.id, 'seat': self.seat, 'time': self.made, 'players': self.players, 'hands': hands, 'rounds': rounds, 'east': self.east,
                 'same': sum(h['same'] for h in hands), 'total': len(hands),
-                'thresholds': {'best': MISTAKE_BEST, 'actual': MISTAKE_ACTUAL},
+                'thresholds': {'best': MISTAKE_BEST, 'actual': MISTAKE_ACTUAL}, 'opts': self.opts,
                 'ais': [{'name': n, 'short': e['name'], 'kind': e['kind'], 'id': e['id'], 'east': bool(e.get('east')), **({'bot': e.get('bot')} if e['kind'] == 'miai' else {})} for n, e in zip(self.names, self.ais)],
                 'factors_left': self.factor_status()['left']}
 
@@ -707,11 +710,11 @@ class Analysis:
             at = event - 1 if self._after_reach(round_, event) else event
             with _lock, _node_errors():
                 f1, f2 = os.path.join(self.tmp, 'q.json'), os.path.join(self.tmp, 't.json')
-                run.dump(f1, [{'round': round_, 'event': at}])
+                run.dump(f1, [{'round': round_, 'event': at, 'flow': self.opts['flow']}])
                 run.node('table', self.prep, f1, f2)
                 table = run.loadj(f2)[0]
             self._details[key] = table
-        table, (tiles, riichi) = self._details[key], self._info(key)
+        table, (tiles, riichi, opened) = self._details[key], self._info(key)
         red = {'5mr': '5m', '5pr': '5p', '5sr': '5s'}
         views = d.get('by') or [d]
         probs = [None if v is None else _softmax(v['q']) for v in views]
@@ -726,7 +729,7 @@ class Analysis:
             'round': round_, 'event': event, 'name': self.P['rounds'][round_]['name'], 'turn': self.turn(round_, event), 'table': table, 'players': self.players,
             'actual': self._act(d['actual']), 'best': self._act(d['best']), 'gap': d['gap'],
             'p_actual': d['p_actual'], 'p_best': d['p_best'], 'mistake': self.is_mistake(d),
-            'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'east': self.east and not self.ais[0].get('east'),
+            'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'threat': opened, 'east': self.east and not self.ais[0].get('east'),
             'candidates': candidates, 'factors': self._factor_table(key),
             'answers': list(self.answers.get(key, [])),
             **({'ais': [{'name': n, 'best': None if v is None else self._act(v['best']), 'p_actual': None if v is None else v['p_actual'],
@@ -734,9 +737,9 @@ class Analysis:
         }
 
     def _info(self, key):
-        """这一手每张牌切掉之后的向听、进张、危险度；有没有别家立直"""
+        """这一手每张牌切掉之后的向听、进张、危险度；有没有别家立直；没有人立直时，危险度是对副露三组以上的哪几家算的"""
         info = self.P['rounds'][key[0]]['info'].get(str(key[1] - self._after_reach(*key))) or {}
-        return info.get('tiles', {}), bool(info.get('riichi'))
+        return info.get('tiles', {}), bool(info.get('riichi')), (info.get('open') or []) if self.opts['threat'] else []
 
     def _factor_table(self, key):
         """攻防难局默认比较的两边"""
@@ -745,7 +748,7 @@ class Analysis:
         if f is None and (not row or row[0] not in UNREADY):
             return None
         q = self.V[key]
-        return self._shape(key, q['a'], q['b'], q['why'], q['F'], row, q.get('skipped'))
+        return self._shape(key, q['a'], q['b'], q['why'], q, row)
 
     def compare(self, round_, event, a, b, wait=1.2):
         """使用者自选的两个选择 → 要素表，写法同 detail()['factors']。轮到自己选的任何一手都可以。
@@ -771,24 +774,25 @@ class Analysis:
         tables = [run.pair_table(m, a, b, F) if isinstance(m, dict) else m for m in row]
         if tables[0] is None:
             raise UserError(T('做不了：剥离要素后，这一手已经做不了要比较的动作'))
-        return self._shape(key, [a], [b], '自选', F, tables, case.get('skipped'))
+        return self._shape(key, [a], [b], '自选', case, tables)
 
     def _gap(self, key, a, b):
-        """两边危险度差多少，正数是 a 更危险。没人立直、或在选吃碰时，没有“进攻/防守”可言，算 0"""
-        tiles, riichi = self._info(key)
+        """两边危险度差多少，正数是 a 更危险。没有人在进攻（立直，或副露三组以上）、或在选吃碰时，没有“进攻/防守”可言，算 0"""
+        tiles, riichi, opened = self._info(key)
         red = {'5mr': '5m', '5pr': '5p', '5sr': '5s'}
-        if not riichi or any(x != 'reach' and red.get(x, x) not in tiles for x in (*a, *b)):
+        if not (riichi or opened) or any(x != 'reach' and red.get(x, x) not in tiles for x in (*a, *b)):
             return 0
         danger = lambda side: max(99 if x == 'reach' else tiles[red.get(x, x)].get('danger', 0) for x in side)
         return danger(a) - danger(b)
 
-    def _shape(self, key, a, b, why, names, tables, skipped=None):
-        """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b"""
+    def _shape(self, key, a, b, why, case, tables):
+        """各 AI 的要素表（或 PENDING / GONE / FAILED / None）→ 给界面和 LLM 的写法。正数支持 a，负数支持 b。case：这一手剥离的结果（run.strip）"""
+        names, skipped, turn = case['F'], case.get('skipped'), case.get('turn')
         d, gap = self.decisions[key], self._gap(key, a, b)
         views = [None if v is None else _softmax(v['q']) for v in d.get('by') or [d]]
         cold = [{'side': s, 'ais': [n for n, p in enumerate(views) if p and max(p.get(x, 0) for x in side) < COLD]} for s, side in (('a', a), ('b', b))]
         out = {'a': a, 'b': b, 'why': why, 'attack_defense': abs(gap) >= 3, 'attack': 'a' if gap >= 0 else 'b',      # 两边危险度差不多时，叫“进攻/防守”“攻防难局”会误导，界面只写牌名
-               'cold': [x for x in cold if x['ais']], **({'skipped': list(skipped)} if skipped else {})}
+               'cold': [x for x in cold if x['ais']], **({'skipped': list(skipped)} if skipped else {}), **({'turn': turn} if turn else {})}
         f = tables[0]
         if f in UNREADY:
             return {f: True, **out}

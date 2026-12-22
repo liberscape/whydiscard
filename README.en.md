@@ -22,8 +22,9 @@ A typical explanation would say "you have to balance efficiency and defense". Wh
 
 | Factor | Effect | Meaning |
 |---|---|---|
-| Position with riichi | **−3.26** | Facing two riichi, with the factors below left out, the AI leans toward folding |
-| Score situation | **+3.58** | Last place with 6600 points pushes the AI to attack |
+| Position with riichi | **−3.82** | Facing two riichi, with the factors below left out, the AI leans toward folding |
+| Score situation | **+3.50** | Last place with 6600 points pushes the AI to attack |
+| Turn count | **+0.64** | On turn 13, compared with turn 7, the AI is more willing to attack |
 | Endgame timing | +0.13 | Under 0.5: no clear effect |
 | **Total** | **+0.45** | The two sides are very close |
 
@@ -110,14 +111,16 @@ flowchart TD
 ```
 
 1. **Rating.** The AI gives every available choice a score. The gap between two choices is the "total".
-2. **Finding push/fold spots.** When someone else has declared riichi and you have not, a decision is broken down automatically if you and the AI chose differently, or if the attacking tile and the safe tile are not the same. It is marked as a push/fold spot when one side is clearly more dangerous than the other.
+2. **Finding push/fold spots.** When someone else has declared riichi (or nobody has, but one player has three or more calls) and you have not, a decision is broken down automatically if you and the AI chose differently, or if the attacking tile and the safe tile are not the same. It is marked as a push/fold spot when one side is clearly more dangerous than the other.
 3. **Removing factors.** For example, it levels the four scores, replaces the dora or removes one player's riichi. Every changed record has to pass a rules check first. Illegal ones are not used.
 4. **Trying every combination.** Four factors give 16 combinations, and the AI rates each one. A factor's effect is its average contribution over the combinations (its Shapley value).
 5. **Taking the riichi as given.** There is no push/fold question until someone declares riichi, so if a riichi is ranked together with scores and dora it almost always comes first, which tells you nothing. By default, the other factors are compared using only the combinations where the riichi is still there. They add up, together with "position with riichi", exactly to the total. What the total would be without the riichi is written below the chart. You can switch back to ranking everything together in the settings.
-6. **Checking whether danger is the reason.** The dangerous tile is made genbutsu against the riichi player and the position is computed again. A large change means the danger of that tile is the key point. A small one means it is something else. If no tile in the riichi player's discards can be swapped, this step is not possible and the app leaves the sentence out.
+6. **Checking whether danger is the reason.** The dangerous tile is made genbutsu against the opponent and the position is computed again. The opponent is the riichi player or, when nobody is in riichi, the player with three or more calls. A large change means the danger of that tile is the key point. A small one means it is something else. If no tile in that player's discards can be swapped, this step is not possible and the app leaves the sentence out.
 7. **Reducing error.** Swapping the suits does not change what a hand means, but the AI's scores move slightly. So each position is computed with 6 suit arrangements and averaged. About 0.2 of variation remains, which is why anything under 0.5 is labeled "no clear effect". On positions that vary more, the limit rises to twice the variation; you can turn this off in the settings. Some factors have no clear effect on average, yet removing just that one changes the total a lot. A note below the chart points these out.
 
-The factors it can separate are each player's riichi, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand. Three-player games add your own kita and the riichi player's kita.
+The factors it can separate are each player's riichi, each player's calls, the turn count, the score situation, endgame timing, being the dealer, the riichi player being the dealer, and dora in your hand. Three-player games add your own kita and the riichi player's kita.
+
+**How calls and the turn count are separated.** For calls, the app assumes that player never called, with the same discards; a player's calls become a separate factor from two calls on. For the turn count, it assumes a few turns earlier. This applies from turn 9 on, and a note below the chart says which two turns are compared. Both keep your hand, every kind of tile you can draw to improve it, and the safety of every number tile the same, so what is measured is the calls or the turn count and nothing else. You can turn both off in the settings.
 
 Step 7 describes four-player games. Three-player games have no 2–8 of characters, so only 3 or 4 arrangements are possible. With Hakugin the variation is only about 0.03; the limit is still 0.5.
 
@@ -131,6 +134,7 @@ Experiments came before the app. The full results, including what failed, are in
 - Removing a riichi changed the AI's first choice in 43.4% of positions, while merely swapping suits changed it in 4.1%. The effect of the changes is far larger than the error (3000 positions with a riichi on the table).
 - Adding up single-factor results predicts whether the AI pushes or folds in combinations that were not computed separately, with 92.7% accuracy. Guessing from each factor's average gives 76% (2904 combinations).
 - Common rules of thumb often fail in a specific hand. Take "in third place from South 3 on, attack more". It is true on average, but in 284 hard spots it clearly favored attacking in only 38%, made no difference in 49% and favored defending in 13%.
+- Calls and the turn count, separated since 0.5.0, were tested the same way, on 1238 hard spots from AI self-play and 5992 combinations that include them. The same prediction was right 95.5% of the time, against 83.7% when assuming they have no effect. Among hard spots with a riichi on the table, 42% used to show no clear factor besides the riichi. Now it is 27%.
 - Three-player games were tested separately, on 411 hard spots from Hakugin's self-play (no games between people). The same prediction was right 95.7% of the time, against 88.2% when guessing from averages (5369 combinations). The samples differ, so these figures cannot be compared directly with the four-player ones.
 
 **What does not:**
@@ -143,7 +147,8 @@ Experiments came before the app. The full results, including what failed, are in
 ## Known limits
 
 - **The numbers are the preferences of the AI in use, not points and not the correct answer.** Another AI may weigh things differently.
-- Turn number, hand and drawn-tile discards, flush signs and the threat of open hands cannot be separated yet. They are all part of "position itself".
+- Whether discards came from the hand or were just drawn, and signs of a flush, cannot be separated yet. They are all part of "position itself". So are a single call and the turn count before turn 9, because their effect is mostly too small or cannot be measured reliably.
+- "Someone's calls" measures the whole effect of having called. It is not divided further into speed, value and yaku. Once the calls are removed, the tiles in them are no longer visible, so the safety of a few honor tiles and the number of tiles left to draw can differ by one or two.
 - Most of the hard spots in the experiments came from AI self-play. For four-player games only Mortal 298k was tested; for three-player games it was mainly Hakugin.
 - **In east-only games, the numbers get less reliable toward the end.** Apart from Miai, the four-player AIs and Hakugin assume an east-south game with the South round still to come, so they underrate scores and placement. In a test with four-player east-south logs, making Mortal 298k treat South 4 as East 4 changed its first choice in 16.8% of 143 positions. The app tells you when a game is east-only.
 - Mahjong Soul and Tenhou games are supported, four-player or three-player. Other platforms are not. Mahjong Soul games are handled under the ranked-match rules and must be saved with the companion script. Tenhou games follow the rules recorded in the log (red fives, open tanyao).

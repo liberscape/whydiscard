@@ -5,7 +5,9 @@
 // 座位 0 是东 1 局的亲家。拔北的事件是 kita，紧接着是同一家补牌的 tsumo。
 const fs = require('fs'),
   { rng, newest, pickDealerShift, guard } = require('./common'),
-  { Util, Shoupai } = (require('./edits'), require('@kobalab/majiang-core')), // 加载 edits 以启用更快的向听计算
+  { rewind } = require('./edits'), // 同时启用更快的向听计算
+  { Util, Shoupai } = require('@kobalab/majiang-core'),
+  W = require('./flow'),
   { ruleOf, named, basic, up, LIMIT } = require('./score');
 const FORMAT = 'majsoul-compact-3p-1',
   REL = ['自家', '下家', '上家'],
@@ -260,12 +262,18 @@ function toShoupai(hand, melds) {
   return Shoupai.fromString([h.map(([s, ts]) => s + digits(ts).join('')).join(''), ...f].join(','));
 }
 const fromMajiang = p => (p[0] == 'z' ? HONOR[p[1] - 1] : p[1] + p[0]);
+/** 在进攻的是哪几家，规则同 edits.js */
+function threats(T) {
+  const others = [1, 2].map(k => (T.me + k) % 3),
+    rs = others.filter(s => T.lz[s]);
+  return rs.length ? rs : others.filter(s => T.melds[s].filter(m => m.type != 'ankan').length >= W.THREAT);
+}
 /** 朴素危险度，规则同 edits.js。1万、9万没有顺子，按字牌算 */
 function danger(T) {
+  const who = threats(T);
   return t => {
     let m = 0;
-    for (let k = 0; k < 3; k++) {
-      if (k == T.me || !T.lz[k]) continue;
+    for (const k of who) {
       const g = T.gen[k];
       let d;
       if (g.has(t)) d = 0;
@@ -283,6 +291,16 @@ function danger(T) {
     return m;
   };
 }
+/** 进张有哪几种。不排除 2～8 万会算多 */
+const waits = s => (Util.tingpai(s) || []).map(fromMajiang).filter(x => KINDS.includes(x));
+/** 自己手里有哪几种牌；切掉任何一张之后的全部进张（轮到别人时是现在的进张） */
+function hold(T) {
+  const h = T.hand[T.me],
+    own = [...new Set(h.map(de))],
+    cut = t => h.filter((_, i) => i != h.findIndex(x => de(x) == t)),
+    hands = h.length % 3 == 2 ? own.map(cut) : [h];
+  return [own, [...new Set(hands.flatMap(x => waits(toShoupai(x, T.melds[T.me]))))]];
+}
 /** 切掉每一种牌之后的向听、进张张数、危险度 */
 function discards(T) {
   const d = danger(T),
@@ -296,7 +314,7 @@ function discards(T) {
     const s = toShoupai(rest, T.melds[T.me]);
     out[t] = {
       xiangting: Util.xiangting(s),
-      accept: (Util.tingpai(s) || []).map(fromMajiang).reduce((q, x) => q + (KINDS.includes(x) ? 4 - (T.seen[x] || 0) : 0), 0), // 不排除 2～8 万会算多
+      accept: waits(s).reduce((q, x) => q + 4 - (T.seen[x] || 0), 0),
       danger: d(t),
     };
   }
@@ -315,7 +333,9 @@ function prep(round, me) {
   v.forEach((e, i) => {
     if (!i) return;
     T.step(e);
-    if (e.actor == me && (e.type == 'tsumo' || e.type == 'pon') && !T.lz[me]) info[i + 1] = { i, tiles: discards(T), riichi: T.lz.filter((x, s) => x && s != me).length };
+    if (e.actor != me || (e.type != 'tsumo' && e.type != 'pon') || T.lz[me]) return;
+    const lz = T.lz.filter(x => x).length;
+    info[i + 1] = { i, tiles: discards(T), riichi: lz, ...(lz ? {} : { open: threats(T).map(s => REL[(s - me + 3) % 3]) }) };
   });
   return { name: round.name, l: (me - round.J + 3) % 3, ...wrap(v, me), map: stepEnds(v).map(i => i + 1), info, result: round.res };
 }
@@ -336,7 +356,7 @@ function hand(T, s) {
   return { hand: sorted(h), drawn };
 }
 const roundName = k => WIND['ESWN'.indexOf(k.bakaze)] + k.kyoku + '局';
-function table(ev, me) {
+function table(ev, me, more) {
   const T = new Table(ev, me),
     k = ev[0],
     last = ev.at(-1);
@@ -348,7 +368,7 @@ function table(ev, me) {
     left: T.left,
     indicators: T.dora,
     dora: T.dora.map(t => next(de(t))),
-    strippable: factors(ev, me).F, // 这一手能剥离的标准要素
+    strippable: factors(ev, me, more).F, // 这一手能剥离的标准要素
     ...hand(T, me),
     seats: REL.map((rel, r) => {
       const s = (me + r) % 3;
@@ -597,7 +617,7 @@ function noDora(ev, me, rnd) {
   return ev;
 }
 /** 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 */
-function factors(ev, me) {
+function factors(ev, me, more = true) {
   const k = ev[0],
     T = new Table(ev, me),
     l = (me - k.oya + 3) % 3,
@@ -616,6 +636,8 @@ function factors(ev, me) {
   if (T.dora.some(t => own.some(x => de(x) == next(de(t)))) || own.some(t => t != de(t))) F.push('手里的宝牌');
   if (pulled(ev, me).length) F.push('自己拔的北');
   if (rs.some(s => pulled(ev, s).length)) F.push('立直家拔的北');
+  const extra = more ? W.flow(ev, me, 3, ...hold(T), rel) : { F: [], turn: null }; // 总是排在最后，同 edits.js
+  F.push(...extra.F);
   const strip = S => {
     let m = ev,
       id = me;
@@ -624,22 +646,24 @@ function factors(ev, me) {
     if (S.includes('自己拔的北') && !(m = fewerKita(m, me, me))) return null;
     if (S.includes('立直家拔的北'))
       for (const s of rs) if (!(m = fewerKita(m, s, me))) return null;
+    if (extra.F.some(f => S.includes(f)) && !(m = extra.strip(m, S))) return null;
     if (S.includes('点数状况')) m = flat(m);
     if (S.includes('自己是亲家') || S.includes('立直家是亲家')) [m, id] = [shift(m, k1), (id + k1) % 3];
     if (S.includes('接近终局')) [m, id] = firstRound(m, id);
     return problem(m, id) ? null : wrap(m, id);
   };
-  return { F, strip };
+  return { F, strip, ...(extra.turn ? { turn: extra.turn } : {}) };
 }
 const isTile = x => KINDS.includes(x) || x == '5pr' || x == '5sr';
 /** 第 i 个事件打出的牌有没有被鸣走 */
 const called = (ev, i) => ['pon', 'daiminkan'].includes((ev.find((e, x) => x > i && !['reach_accepted', 'dora'].includes(e.type)) || {}).type);
-/** 如果 tile 是每个立直家的现物。做法同 edits.js 的 safer */
+/** 如果 tile 是每个进攻的家的现物。做法同 edits.js 的 safer */
 function safer(ev, me, tile, keep, most = 3) {
   const T = new Table(ev, me),
     t = de(tile),
     kept = keep.filter(isTile).map(de),
-    who = [0, 1, 2].filter(s => s != me && T.lz[s] && !T.gen[s].has(t));
+    riichi = T.lz.some((x, s) => x && s != me),
+    who = threats(T).filter(s => !T.gen[s].has(t));
   const near = x => kept.some(y => x == y || ('ps'.includes(suit(x)) && x[1] == y[1] && Math.abs(x[0] - y[0]) == 3));
   const slots = who.map(s => ev.flatMap((e, i) => (e.type == 'dahai' && e.actor == s && ev[i - 1].type != 'reach' && !called(ev, i) && !near(de(e.pai)) ? [i] : []))),
     all = [],
@@ -654,7 +678,7 @@ function safer(ev, me, tile, keep, most = 3) {
       if (!problem(m, me)) all.push(wrap(m, me));
     }
   // 两家立直且各换一张撞到 4 张上限（或某家没有可换牌）时：退而在两家都立直后的任意别家打牌里只换 1 张（立直后共同现物）
-  if (who.length > 1 && !all.length) {
+  if (riichi && who.length > 1 && !all.length) {
     const after = Math.max(...who.map(s => ev.findIndex((e, i) => e.type == 'dahai' && e.actor == s && ev[i - 1].type == 'reach')));
     const shared = ev.flatMap((e, i) => (i > after && e.type == 'dahai' && e.actor != me && ev[i - 1].type != 'reach' && !called(ev, i) && !near(de(e.pai)) ? [i] : []));
     const seen1 = new Set();
@@ -671,6 +695,7 @@ function safer(ev, me, tile, keep, most = 3) {
 }
 // 自由改动，写法同 edits.js 里的说明；座位只有自家、下家、上家，scores 是三个数，合计须为 105000−供托。另有一种：
 //  {op:'kita', who:'上家', count:2}   把某家拔北的次数改成 count。自己只能改少
+// closed 和 earlier 在三人麻将里也能用
 function check(e, T) {
   const need = { river: ['to'], hand: ['from', 'to'], dora: ['indicator'] }[e.op] || [];
   for (const k of need) {
@@ -678,9 +703,11 @@ function check(e, T) {
     if (!isTile(e[k])) throw Error(`${k} 不是有效的牌：${e[k]}（写法如 3p、5pr、E）`);
   }
   const who = (T.me + REL.indexOf(e.who)) % 3;
-  if (['river', 'unriichi', 'kita'].includes(e.op) && !REL.includes(e.who)) throw Error(`who 只能是 ${REL.join('、')}，收到 ${e.who}`);
+  if (['river', 'unriichi', 'kita', 'closed'].includes(e.op) && !REL.includes(e.who)) throw Error(`who 只能是 ${REL.join('、')}，收到 ${e.who}`);
   if (e.op == 'river' && !(Number.isInteger(e.index) && e.index >= 0)) throw Error('index 要从 0 开始的整数');
   if (e.op == 'unriichi' && (who == T.me || !T.lz[who])) throw Error(e.who + '没有立直，不用去掉');
+  if (e.op == 'closed' && (who == T.me || !T.melds[who].some(m => m.type != 'ankan'))) throw Error(e.who + '没有副露，不用去掉');
+  if (e.op == 'earlier' && !(Number.isInteger(e.turns) && e.turns > 0)) throw Error('turns 要大于 0 的整数');
   if (e.op == 'kita') {
     if (!(Number.isInteger(e.count) && e.count >= 0 && e.count <= 4)) throw Error('count 要 0 到 4 的整数');
     if (who == T.me && e.count > T.kita[who]) throw Error('自己拔北的次数只能改少');
@@ -742,10 +769,17 @@ function apply(ev, me, edits) {
       const n = pulled(m, who).length;
       m = e.count < n ? fewerKita(m, who, me, e.count) : moreKita(m, who, e.count - n);
       if (!m) throw Error('拔北的北风找不到来源，没法减少');
-    } else if (['scores', 'flat_scores', 'round_start'].includes(e.op)) late.push(e);
+    } else if (['scores', 'flat_scores', 'round_start', 'closed', 'earlier'].includes(e.op)) late.push(e);
     else throw Error('不认识的改动 ' + e.op);
   }
+  const flow = late.filter(e => e.op == 'closed' || e.op == 'earlier');
+  if (flow.length) {
+    const w = problem(m, me);
+    if (w) throw Error('改出来的牌谱不合法：' + w);
+    m = rewind(m, me, 3, ...hold(new Table(m, me)), flow, REL);
+  }
   for (const e of late) {
+    if (flow.includes(e)) continue;
     if (e.op == 'flat_scores') m = flat(m);
     else if (e.op == 'round_start') [m, id] = firstRound(m, id);
     else m = setStart(m, () => ({ scores: [0, 1, 2].map(s => e.values[(s - id + 3) % 3]) }));
@@ -754,4 +788,4 @@ function apply(ev, me, edits) {
   if (w) throw Error('改出来的牌谱不合法：' + w);
   return wrap(m, id);
 }
-module.exports = { FORMAT, load, parseRound, prep, replay, table, factors, apply, safer, view, wrap, scores, discards, Table };
+module.exports = { hold, FORMAT, load, parseRound, prep, replay, table, factors, apply, safer, view, wrap, scores, discards, Table };

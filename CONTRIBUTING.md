@@ -16,6 +16,7 @@
 | `node prototype/tests/roundtrip_kan.js` | 杠的转换 | 不用 |
 | `node prototype/tests/score.js` | 役种、番、符 | 不用 |
 | `node prototype/tests/edits.js` | 改牌谱 | 不用 |
+| `node prototype/tests/flow.js` | 拆开副露和巡目，约 20 秒 | 不用 |
 | `node prototype/tests/sanma.js` | 三人麻将的牌谱 | 不用 |
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma app.tests.test_tenhou` | 软件本身，约 10 分钟；LLM 用模拟服务，不花钱 | 要 |
 | `cd prototype` 后 `python tests/golden.py`、`python tests/golden_sanma.py` | 四人、三人麻将的数值有没有变 | 要 |
@@ -45,6 +46,7 @@ Tests, run from the project root:
 | `node prototype/tests/roundtrip_kan.js` | Kan conversion | No |
 | `node prototype/tests/score.js` | Yaku, han and fu | No |
 | `node prototype/tests/edits.js` | Editing a log | No |
+| `node prototype/tests/flow.js` | Separating calls and turn count, about 20 seconds | No |
 | `node prototype/tests/sanma.js` | Three-player logs | No |
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma app.tests.test_tenhou` | The app itself, about 10 minutes. Uses a simulated LLM, costs nothing | Yes |
 | `cd prototype`, then `python tests/golden.py` and `python tests/golden_sanma.py` | Whether any four-player or three-player number changed | Yes |
@@ -74,6 +76,7 @@ Contributions are released under [AGPL-3.0-or-later](LICENSE).
 | `node prototype/tests/roundtrip_kan.js` | 槓の変換 | 不要 |
 | `node prototype/tests/score.js` | 役・翻・符 | 不要 |
 | `node prototype/tests/edits.js` | 牌譜の変更 | 不要 |
+| `node prototype/tests/flow.js` | 副露と巡目の分解、約 20 秒 | 不要 |
 | `node prototype/tests/sanma.js` | 三人麻雀の牌譜 | 不要 |
 | `python -m unittest app.tests.test_app app.tests.test_explain app.tests.test_i18n app.tests.test_local app.tests.test_sanma app.tests.test_tenhou` | ソフト本体、約10分。LLM は模擬サービスなので費用はかかりません | 必要 |
 | `cd prototype` のあと `python tests/golden.py` と `python tests/golden_sanma.py` | 四人麻雀・三人麻雀の数値が変わっていないか | 必要 |

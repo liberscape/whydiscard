@@ -46,10 +46,12 @@ def _analysis(id_):
     return _focus(a)
 
 
-def _new(text, seat, remember=False):
+def _new(text, seat, q):
+    """q：请求。remember 存进牌谱记录；flow、threat 是设置里“拆开副露和巡目”“副露三组以上也算攻防难局”，不写就是开着"""
     for b in _open_now():                   # 新的分析一开始就要全部 CPU
         b.pause()
-    return Analysis(text, seat, remember=bool(remember) and text not in (_demo(), _demo('3p')))     # 示例不进牌谱记录
+    return Analysis(text, seat, remember=bool(q.get('remember')) and text not in (_demo(), _demo('3p')),          # 示例不进牌谱记录
+                    flow=q.get('flow') is not False, threat=q.get('threat') is not False)
 
 
 def _focus(a):
@@ -165,10 +167,10 @@ def _component(fn, *args):
         raise UserError(i18n.why(e)) from None
 
 
-def _redo(id_, remember=False):
-    """用现在的 AI 设置重新分析同一份牌谱"""
+def _redo(id_, q):
+    """用现在的设置重新分析同一份牌谱"""
     old = _analysis(id_)
-    return _add(_new(old.record(), old.seat, remember))
+    return _add(_new(old.record(), old.seat, q))
 
 
 def _demo(which=None):
@@ -220,12 +222,12 @@ POST = [
     (r'/api/show', lambda q: _show()),
     (r'/api/ui', _save_ui),
     (r'/api/inspect', _inspect),
-    (r'/api/analyses', lambda q: _add(_new(_text(q), q.get('seat'), q.get('remember')))),
+    (r'/api/analyses', lambda q: _add(_new(_text(q), q.get('seat'), q))),
     (r'/api/analyses/(\w+)/whatif', lambda q, i: _analysis(i).whatif(
         _int(q.get('round')), _int(q.get('event')), q.get('a'), q.get('b'), q.get('cases'))),
     (r'/api/analyses/(\w+)/ask', lambda q, i: explain.ask(_analysis(i), _int(q.get('round')), _int(q.get('event')), q.get('text'), q.get('mode', 'ask'), q.get('a'), q.get('b'), q.get('given') is not False, bool(q.get('noise_clear')))),
     (r'/api/analyses/(\w+)/hands/(\d+)/(\d+)/retry', lambda q, i, r, e: _analysis(i).retry(int(r), int(e))),
-    (r'/api/analyses/(\w+)/redo', lambda q, i: _redo(i, q.get('remember'))),
+    (r'/api/analyses/(\w+)/redo', lambda q, i: _redo(i, q)),
     (r'/api/jobs/(\w+)/cancel', lambda q, j: explain.job(j).cancel()),
     (r'/api/ais', lambda q: _save_ais(q)),
     (r'/api/ais/scan', lambda q: _ais(True)),

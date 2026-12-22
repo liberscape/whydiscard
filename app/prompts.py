@@ -35,7 +35,9 @@ PLAN = {
 - {"op":"scores","values":[<SEATS>]} 改本局开局时的点数，合计必须等于“开局点数合计”
 - {"op":"hand","from":"8索","to":"6索"} 换掉自己手里的一张牌；不能换掉要比较的那张
 - {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} 换掉某家牌河里的一张，index 就是牌河里“=”前面的编号；被鸣走的牌不能换
-- {"op":"dora","indicator":"<IND>"} 换宝牌指示牌<KITA>
+- {"op":"dora","indicator":"<IND>"} 换宝牌指示牌
+- {"op":"closed","who":"<WHO>"} 当作某家没有鸣过牌，打出的牌不变
+- {"op":"earlier","turns":3} 当作早 3 巡，手牌、进张和每张牌的安全程度都不变<KITA>
 
 只输出一个 JSON 对象，不要写别的：
 {"类型":"理由 或 如果 或 讲解",
@@ -55,7 +57,9 @@ Available edits (put them in the "edits" array; write tiles like <TILE>, red 5p,
 - {"op":"scores","values":[<SEATS>]} changes the scores at the start of the round; they must add up to "starting scores total"
 - {"op":"hand","from":"8s","to":"6s"} swaps one tile in the player's hand; you cannot swap out a tile being compared
 - {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} changes one discard; index is the number before "=" in the discards; called tiles cannot be changed
-- {"op":"dora","indicator":"<IND>"} changes the dora indicator<KITA>
+- {"op":"dora","indicator":"<IND>"} changes the dora indicator
+- {"op":"closed","who":"<WHO>"} treats someone as never having called; their discards stay the same
+- {"op":"earlier","turns":3} treats this decision as 3 turns earlier; the hand, ukeire and how safe each tile is stay the same<KITA>
 
 Output only one JSON object and nothing else:
 {"type":"reason or what-if or explain",
@@ -75,7 +79,9 @@ Output only one JSON object and nothing else:
 - {"op":"scores","values":[<SEATS>]} 開局時の点数を変える。合計は「開局時の点数の合計」と同じにします
 - {"op":"hand","from":"8索","to":"6索"} 自分の手牌を 1 枚変える。比較している牌は変えられません
 - {"op":"river","who":"<WHO>","index":5,"to":"<TILE>"} 誰かの捨て牌を 1 枚変える。index は捨て牌の「=」の前の番号です。鳴かれた牌は変えられません
-- {"op":"dora","indicator":"<IND>"} ドラ表示牌を変える<KITA>
+- {"op":"dora","indicator":"<IND>"} ドラ表示牌を変える
+- {"op":"closed","who":"<WHO>"} 誰かが一度も鳴いていないことにする。捨て牌はそのまま
+- {"op":"earlier","turns":3} 3 巡早い時点だったことにする。手牌、受け入れ、各牌の安全度はそのまま<KITA>
 
 JSON オブジェクトを一つだけ出力し、ほかには何も書かないでください：
 {"種類":"理由 または もし または 解説",
@@ -149,17 +155,20 @@ FOCUS = {
            '讲解': '- “结论”写空字符串。说清是什么让 AI 这样取舍。', '没有原因': '没有找到影响明显的要素，必须直说“没有找到明确原因”。',
            '立直前提': '\n- 别家立直是这一手的前提，不要把“有人立直”当成全部答案：先说有立直时这一手本身偏向哪边（“含立直的局面”），再说其他要素各推向哪边。“含立直的局面”没有再拆开，不要替它编原因。',
            '其余不明显': '\n- 立直以外没有影响明显的要素，要直说。',
-           '危险': '\n- “危险的作用”是把这张牌改成立直家的现物后重跑的结果：合计变化明显，才能说它的危险有影响；改了以后仍偏向另一边，就说明不只是危险的问题。'},
+           '危险': '\n- “危险的作用”是把这张牌改成“如果是谁的现物”里那几家的现物后重跑的结果：合计变化明显，才能说它的危险有影响；改了以后仍偏向另一边，就说明不只是危险的问题。',
+           '经过': '\n- “某家副露”是和“那家没有鸣过牌、打出的牌不变”比，“巡目”是和早几巡比（手牌、进张、安全程度都不变），第几巡和第几巡比写在“比的是”里。只说这样比出来的数，不要替它们补充为什么。'},
     'en': {'理由': '- First say whether the player\'s reason holds in this decision, then what really mattered.', '如果': '- Make "verdict" an empty string. Say directly what the AI would choose after the change and whether the change is clear.',
            '讲解': '- Make "verdict" an empty string. Explain what makes the AI choose this way.', '没有原因': ' No factor has a clear effect, so you must say plainly that "no clear reason was found".',
            '立直前提': '\n- The opponents\' riichi is a given in this decision. Do not present "someone is in riichi" as the whole answer: first say which way the position leans with the riichi in place ("Position with riichi"), then which way each other factor pushes. "Position with riichi" is not broken down further, so do not invent reasons for it.',
            '其余不明显': '\n- Apart from the riichi, no factor has a clear effect. Say so plainly.',
-           '危险': '\n- "Effect of the danger" is a rerun with this tile made genbutsu against the riichi player. Only say its danger matters if the total changes clearly. If the AI still leans the other way after that, danger is not the only issue.'},
+           '危险': '\n- "Effect of the danger" is a rerun with this tile made genbutsu against the players named there. Only say its danger matters if the total changes clearly. If the AI still leans the other way after that, danger is not the only issue.',
+           '经过': '\n- "Someone\'s calls" compares with that player never having called, with the same discards. "Turn count" compares with a few turns earlier, with the same hand, ukeire and tile safety; "compares" says which turns. Report only what these comparisons show, and do not add your own reasons for them.'},
     'ja': {'理由': '- まずプレイヤーの理由がこの一手で成り立つかを答え、次に本当に影響が大きかったものを述べてください。', '如果': '- 「結論」は空文字列にします。変更後に AI がどう選ぶか、変化が明確かを直接答えてください。',
            '讲解': '- 「結論」は空文字列にします。AI がこう選ぶのは何のためかを説明してください。', '没有原因': 'はっきり影響した要素がないため、「明確な理由は見つからなかった」と必ず書いてください。',
            '立直前提': '\n- 他家のリーチはこの一手の前提です。「リーチがあるから」だけで答えを済ませないでください。まずリーチがある状態でこの一手そのものがどちら寄りか（「リーチ込みの局面」）を述べ、次にほかの要素がどちらに動かしたかを述べます。「リーチ込みの局面」はそれ以上分けていないので、理由を作らないでください。',
            '其余不明显': '\n- リーチ以外にはっきり影響した要素はありません。そのことをはっきり書いてください。',
-           '危险': '\n- 「危険の影響」は、この牌をリーチ者の現物に変えて再計算した結果です。合計がはっきり変わったときだけ、危険が影響したと書けます。変えても反対側寄りのままなら、危険だけの問題ではないということです。'},
+           '危险': '\n- 「危険の影響」は、この牌をそこに書かれた相手の現物に変えて再計算した結果です。合計がはっきり変わったときだけ、危険が影響したと書けます。変えても反対側寄りのままなら、危険だけの問題ではないということです。',
+           '经过': '\n- 「○○の副露」は、その人が一度も鳴かず捨て牌は同じだった場合との比較です。「巡目の深さ」は、手牌・受け入れ・安全度はそのままで数巡早かった場合との比較で、何巡目どうしかは「比較の内容」に書いてあります。比べて出た数値だけを述べ、理由を自分で補わないでください。'},
 }
 
 _KEYS = {

@@ -83,16 +83,16 @@ class 流程(Base):
         """理由是“点数落后，应该进攻” → 不成立，关键是两家立直（立直和别的要素放在一起比的看法）"""
         self.need_sample()
         s = self.fake({'text': '```json\n' + plan((strip('点数状况'), 'B'), (strip('接近终局'), 'B')) + '\n```', 'thinking': '先拆名次'},
-                      say('这个理由在这一手里不成立。点数状况和接近终局影响不明显，关键是对面立直（−5.57）和上家立直（−3.54）。', '不支持', ['对面立直', '上家立直']))
+                      say('这个理由在这一手里不成立。点数状况和接近终局影响不明显，关键是对面立直（−5.48）和上家立直（−3.48）。', '不支持', ['对面立直', '上家立直']))
         job = self.ask(given=False)
         a = job.answer
         self.assertEqual((job.state, a['verdict'], a['by'], a['blocked'], a['calls'], a['tokens']), ('done', '不支持', 'LLM', 0, 2, 200))
         self.assertEqual([t['relation'] for t in a['tests']], ['影响不明显', '影响不明显'])
         self.assertEqual([t['guess_ok'] for t in a['tests']], ['不符', '不符'])
         first = s.requests[0]['body']['messages'][1]['content']
-        for hidden in ('-5.57', '-3.54', '-2.11', '7.27', '要素表'):           # 写预测时看不到任何重跑数值
+        for hidden in ('-5.48', '-3.48', '-2.11', '7.47', '要素表'):           # 写预测时看不到任何重跑数值
             self.assertNotIn(hidden, first)
-        self.assertIn('-5.57', s.requests[1]['body']['messages'][1]['content'])
+        self.assertIn('-5.48', s.requests[1]['body']['messages'][1]['content'])
         self.assertEqual(self.a.detail(*self.at)['answers'], [a])
 
     def test_立直当作前提时_LLM_拿到的就是界面上的数(self):
@@ -111,6 +111,24 @@ class 流程(Base):
         self.assertEqual('危险的作用' in last[0]['content'], bool(x))
         self.assertIn('别家立直是这一手的前提', last[0]['content'])
         self.assertEqual('立直以外没有影响明显的要素' in last[0]['content'], not any(x['clear'] or x.get('solo') for x in g['items']))
+
+    def test_副露和巡目写清楚比的是什么(self):
+        d = self.a.detail(*self.at)
+        f = d['factors']
+        one = next(x for x in f['items'])
+        d['factors'] = {**f, 'turn': [12, 7], 'items': [{**one, 'name': '巡目'}, {**one, 'name': '下家副露'}]}
+        rows = explain.build_facts(d, False)['要素表']['各项']
+        self.assertEqual([x.get('比的是') for x in rows], ['第 12 巡和早 5 巡的第 7 巡', None])
+        d.update(riichi=False, threat=['对面', '上家'])
+        self.assertIn('按副露三组以上的对面、上家算', explain.build_facts(d, True)['危险度说明'])
+        for lang, who, turns in (('zh', '对面', '早 3 巡'), ('en', 'Toimen', '3 turns earlier'), ('ja', '対面', '3巡早')):
+            e = explain._edit_in({'op': 'closed', 'who': who})
+            self.assertEqual(e, {'op': 'closed', 'who': '对面'})
+            self.assertIn(turns, explain.describe(explain._edit_in({'op': 'earlier', 'turns': '3'})).to(lang))
+        for name in ("Toimen's calls", '対面の副露', '对面副露'):
+            self.assertEqual(explain._edit_in(strip(name))['names'], ['对面副露'])
+        for name in ('Turn count', '巡目の深さ', '巡目'):
+            self.assertEqual(explain._edit_in(strip(name))['names'], ['巡目'])
 
     def test_编造的数字会被拦下重写(self):
         s = self.fake(plan((strip(self.names[0]), 'B')), say('这样打的放铳率高了 23.4%。', '支持'), say('评分差变化很大。', '支持' if self.sample else ''), say('还是 99.9。'))
@@ -368,6 +386,21 @@ class 结论检查(unittest.TestCase):
         self.assertTrue(check.check_text('放铳率 30%。', self.facts, said='放铳率 30% 左右'))                      # 没算过的说法仍然拦
         self.assertTrue(check.check_text('对面立直影响 8.5。', self.facts, said='差 8.5 千点'))                     # 玩家的数字不能安到要素头上
         self.assertTrue(check.check_text('还差 12000 点。', {**self.facts, '没法检验的部分': '还差 12000 点'}))        # LLM 自己写的不能拿来作证
+
+    def test_副露和巡目(self):
+        rows = [{'要素': i18n.T(n), '影响': v, '是否明显': abs(v) >= .5, '只去掉它后的合计': 1.0} for n, v in (('巡目', .2), ('下家副露', -.9))]
+        rows[0]['比的是'] = i18n.T('第 {a} 巡和早 {n} 巡的第 {b} 巡', a=12, b=7, n=5)
+        facts = {'局面': {'局': '东1局', '第几巡': 12}, '要素表': {'局面本身': 1.6, '合计': .9, '各项': rows}}
+        ok = {'zh': ['主要原因是下家副露（−0.9）。', '第 12 巡和第 7 巡相比，影响不明显。', '现在是 12 巡目，合计 0.9。'],
+              'en': ["The main reason is Shimocha's calls (−0.9).", 'Turn 12 compared with turn 7 makes no clear difference.', 'The turn count has no clear effect.'],
+              'ja': ['決め手は下家の副露（−0.9）です。', '12巡目なので手は進んでいますが、合計は 0.9 です。', '巡目の深さにはっきりした影響はありません。']}
+        bad = {'zh': ['主要是因为巡目已经深了。', '下家副露的影响是 −0.2。'], 'en': ['The turn count is the main reason.', "It is mainly because it is late in the hand.", "Shimocha's calls: −0.2."],
+               'ja': ['決め手は巡目の深さです。', '下家の副露の影響は −0.2 です。']}
+        for lang in ok:
+            for t in ok[lang]:
+                self.assertEqual(check.check_text(t, facts, lang), [], t)
+            for t in bad[lang]:
+                self.assertTrue(check.check_text(t, facts, lang), t)
 
     def test_单独去掉时明显的要素(self):
         f = json.loads(json.dumps(self.facts))

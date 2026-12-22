@@ -32,7 +32,7 @@ export function notice(text) {
 export const DEFAULTS = {
   best: 50, actual: 10, hands: true, timeline: false, raw: false, combos: false, manual: false, share: true,
   dbl: true, own: true, box0: true, box1: true, box2: true, bar0: true, bar1: true, bar2: true,      // 手牌上的标记：own 你打的，box / bar 是第 n 个 AI 的框和柱子
-  hardMark: true, splitMark: true, resize: true, remember: true, premise: true, safe: true, compare: true, cold: true, solo: true, east: true, top: true, noiseClear: true,
+  hardMark: true, splitMark: true, resize: true, remember: true, premise: true, safe: true, flow: true, threat: true, compare: true, cold: true, solo: true, east: true, top: true, noiseClear: true,
   color0: '', color1: '', color2: '',                                          // 各 AI 的颜色，空的用默认（浅色深色各一套）
   keys: {}, clothL: '', clothR: '',                                            // 改过的快捷键（动作 → 键，空字符串是不用）；左键、右键点桌布做什么
 };

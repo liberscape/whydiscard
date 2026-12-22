@@ -37,6 +37,9 @@ jobs:
       - name: 改牌谱
         if: ${{ !cancelled() }}
         run: node prototype/tests/edits.js
+      - name: 拆开副露和巡目
+        if: ${{ !cancelled() }}
+        run: node prototype/tests/flow.js
       - name: 三人麻将的牌谱
         if: ${{ !cancelled() }}
         run: node prototype/tests/sanma.js

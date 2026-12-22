@@ -229,7 +229,7 @@ function pickSeat(info, source) {
       <div class="seats-pick">${info.names.map((n, i) => `<button data-seat="${i}"><small>${T('东1局坐{wind}', { wind: T('东南西北'[i] + '#风') })}</small>${esc(n || T('（没有昵称）'))}${i === source.me ? `<small>${T('链接里看的是这一家')}</small>` : ''}</button>`).join('')}</div>
       <button class="link" id="back">${T('回到主页')}</button></section>`;
   $('back').onclick = () => welcome();
-  main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => runAnalysis(() => api('analyses', { ...S.pending, seat: +b.dataset.seat, remember: set.remember }), info.players));
+  main.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => runAnalysis(() => api('analyses', { ...S.pending, seat: +b.dataset.seat, ...wanted() }), info.players));
 }
 
 /** 等到了就打开复盘页。等的时候要是已经去了别处，不能再把人拽过来，只更新主页的列表 */
@@ -869,16 +869,20 @@ const spaced = s => lang() === 'zh' && /^\d/.test(s) ? ' ' + s : s;            /
 const shanten = n => n === 0 ? T('听牌') : T('{n} 向听', { n });
 const danger = n => `<span title="${T('朴素危险度 {n}：0 是现物，9 最危险', { n })}"><span class="word">${n === 0 ? T('现物') : n <= 3 ? T('较安全') : n <= 6 ? T('有风险') : T('危险')} </span>${n}</span>`;
 
+/** 有没有人在进攻：有人立直；或者没有人立直，但有一家副露三组以上（d.threat 是哪几家） */
+const attacked = d => d.riichi || d.threat?.length > 0;
+const dangerTip = d => (d.threat?.length ? T('没有人立直，按副露三组以上的{who}算。', { who: d.threat.map(x => T(x)).join(T('和#并列')) }) : '') + T('只看现物、筋和字牌枚数的简单估计，不含读牌。');
+
 function candidateCard(d) {
   if (multi()) return candidateCardMulti(d);
   const keep = d.candidates.filter((c, i) => i < 5 || c.act === d.actual), rest = d.candidates.filter(c => !keep.includes(c));
   const calc = d.candidates.some(c => c.calc);
   const row = c => `<tr><td><span>${actIn(d, c.act)}<span class="who">${[c.act === d.actual && T('你'), c.act === d.best && T('AI 首选')].filter(Boolean).join(' · ')}</span></span></td>
     <td><span class="meter c0"><i style="width:${c.p * 100}%"></i></span><span class="pct">${pct(c.p)}</span></td>
-    ${set.raw ? `<td>${c.q.toFixed(2).replace('-', '−')}</td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && d.riichi ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
+    ${set.raw ? `<td>${c.q.toFixed(2).replace('-', '−')}</td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && attacked(d) ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
   return `<div class="card" data-card="cand"><h3>${T('AI 怎么看这几个选择')}</h3><table class="cand"><thead><tr><th>${T('选择')}</th>
       <th data-tip="${T('{ai} 对每个选择的倾向。不是胜率，也不是得点。', { ai: esc(AIS()[0].name) })}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('{ai} 的原始输出，只能在同一手里互相比较。', { ai: esc(AIS()[0].name) })}">${T('原始评分')}</th>` : ''}
-      ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && d.riichi ? `<th data-tip="${T('只看现物、筋和字牌枚数的简单估计，不含读牌。')}">${T('危险度')}</th>` : ''}</tr></thead>
+      ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && attacked(d) ? `<th data-tip="${dangerTip(d)}">${T('危险度')}</th>` : ''}</tr></thead>
     <tbody>${keep.map(row).join('')}</tbody></table>
     ${rest.length ? `<p class="note">${T('另有 {n} 个选择，倾向合计 {p}', { n: rest.length, p: esc(pct(rest.reduce((s, c) => s + c.p, 0))) })}</p>` : ''}${facts(d)}</div>`;
 }
@@ -892,10 +896,10 @@ function candidateCardMulti(d) {
   const raw = v => v == null ? '—' : v.toFixed(2).replace('-', '−');
   const row = c => `<tr><td><span>${actIn(d, c.act)}<span class="bests">${c.rank.map((r, k) => r === 1 ? dot(k, T('{ai} 首选', { ai: names[k] })) : '').join('')}</span><span class="who">${c.act === d.actual ? T('你') : ''}</span></span></td>
     <td><div class="multi">${c.by.map((p, k) => `<span class="c${k % 3}" title="${esc(`${names[k]}${T('：')}${p == null ? '—' : pct(p)}`)}"><span class="meter"><i style="width:${(p || 0) * 100}%"></i></span><span class="pct">${p == null ? '—' : pct(p)}</span></span>`).join('')}</div></td>
-    ${set.raw ? `<td><span class="raws">${c.raw.map(v => `<span>${raw(v)}</span>`).join('')}</span></td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && d.riichi ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
+    ${set.raw ? `<td><span class="raws">${c.raw.map(v => `<span>${raw(v)}</span>`).join('')}</span></td>` : ''}${calc ? `<td>${c.calc ? c.calc.xiangting || T('听牌') : ''}</td><td>${c.calc ? c.calc.accept : ''}</td>` : ''}${calc && attacked(d) ? `<td>${c.calc ? danger(c.calc.danger) : ''}</td>` : ''}</tr>`;
   return `<div class="card" data-card="cand"><h3>${T('AI 怎么看这几个选择')}</h3>${aiLegend()}<table class="cand many"><thead><tr><th>${T('选择')}</th>
       <th data-tip="${T('各 AI 对每个选择的倾向（由各 AI 输出换算为概率）。不是胜率，也不是得点。')}">${T('倾向')}</th>${set.raw ? `<th data-tip="${T('各 AI 的原始输出（如 Q 值或 logit），只能在同一个 AI、同一手里互相比较。')}">${T('原始评分')}</th>` : ''}
-      ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && d.riichi ? `<th data-tip="${T('只看现物、筋和字牌枚数的简单估计，不含读牌。')}">${T('危险度')}</th>` : ''}</tr></thead>
+      ${calc ? `<th>${T('向听')}</th><th data-tip="${T('能让向听前进的牌，扣掉自己看得见的，还剩几枚。')}">${T('进张')}</th>` : ''}${calc && attacked(d) ? `<th data-tip="${dangerTip(d)}">${T('危险度')}</th>` : ''}</tr></thead>
     <tbody>${keep.map(row).join('')}</tbody></table>
     ${rest.length ? `<p class="note">${T('另有 {n} 个选择，主 AI 的倾向合计 {p}', { n: rest.length, p: esc(pct(rest.reduce((s, c) => s + c.p, 0))) })}</p>` : ''}${facts(d)}</div>`;
 }
@@ -907,14 +911,14 @@ function differ(d, p, q) {
   const out = [x.xiangting === y.xiangting
     ? T('两种打法都是{x}，进张 {a} 枚对 {b} 枚', { x: spaced(shanten(x.xiangting)), a: x.accept, b: y.accept })
     : T('{x}后{m}，{y}后{n}', { x: say(p), m: spaced(shanten(x.xiangting)), y: say(q), n: spaced(shanten(y.xiangting)) })];
-  if (d.riichi) out.push(T('危险度 {a} 对 {b}', { a: x.danger, b: y.danger }));
+  if (attacked(d)) out.push(T('危险度 {a} 对 {b}', { a: x.danger, b: y.danger }));
   return { x, y, out };
 }
 /** 只陈述算出来的差别；差别解释不了 AI 的选择时，直接说解释不了 */
 function facts(d) {
   const { x, y, out } = differ(d, d.actual, d.best);
   if (d.actual === d.best || !out) return '';
-  const explained = y.xiangting < x.xiangting || (y.xiangting === x.xiangting && y.accept > x.accept + 2) || (d.riichi && y.danger <= x.danger - 2);
+  const explained = y.xiangting < x.xiangting || (y.xiangting === x.xiangting && y.accept > x.accept + 2) || (attacked(d) && y.danger <= x.danger - 2);
   return `<p class="facts">${out.join(T('；'))}${T('。')}${explained || d.factors ? '' : T('这几项解释不了 AI 的选择，没有找到明确原因。')}</p>`;
 }
 
@@ -1173,10 +1177,11 @@ const TABS = {
   marks: [() => T('失误、对比与时间轴'), el => {
     el.innerHTML = `<h3>${T('哪些算明显失误')}</h3>${num('best', T('AI 首选的倾向高于'), T('越高，留下的失误越有把握'))}${num('actual', T('你那张的倾向低于'), T('越低，留下的失误越严重'))}
       <h3>${T('打开牌谱时')}</h3>${check('top', T('列出先看哪几手'), T('停在不用你选择的一步时，右边列出和 AI 差得最多的三手，点一下跳过去'))}
-      <h3>${T('要素表')}</h3>${check('premise', T('把别家立直当作前提'), T('有人立直时，先看这一手本身偏向哪边，再比较点数、宝牌、亲家等哪个影响大。关掉后立直也放在一起比，那样它几乎总排第一'))}${check('safe', T('这张牌的危险起了多大作用'), T('把危险的那张改成立直家的现物再算一次，看拦住它的是不是危险'))}${check('noiseClear', T('高波动局面按 2 倍波动算不明显'), T('花色对调波动超过 0.25 时（如冷门选择或 Miai），把 2 倍波动以内的要素算作不明显，免得把噪声当成原因。关掉后一律用固定的 ±0.5'))}
+      <h3>${T('要素表#标题')}</h3>${check('premise', T('把别家立直当作前提'), T('有人立直时，先看这一手本身偏向哪边，再比较点数、宝牌、亲家等哪个影响大。关掉后立直也放在一起比，那样它几乎总排第一'))}${check('safe', T('这张牌的危险起了多大作用'), T('把危险的那张改成对方的现物再算一次，看拦住它的是不是危险'))}${check('noiseClear', T('高波动局面按 2 倍波动算不明显'), T('花色对调波动超过 0.25 时（如冷门选择或 Miai），把 2 倍波动以内的要素算作不明显，免得把噪声当成原因。关掉后一律用固定的 ±0.5'))}${check('flow', T('拆开副露和巡目'), T('别家副露两组以上，或到了第 9 巡以后，把“某家副露”“巡目”也单独算一项。关掉后它们留在“局面本身”里，要素表算得更快'))}${check('threat', T('副露三组以上也算攻防难局'), T('没有人立直，但有一家副露三组以上时，也自动拆解有攻防取舍的手，并显示危险度'))}<div id="flow-redo"></div>
       <h3>${T('自选两个选择做对比')}</h3>${check('compare', T('每一手都能对比'), T('没有自动拆解的手，右边也多一张卡片，选好两边再拆解。关掉后只有自动拆解过的手能换着比'))}${check('cold', T('冷门选择的提醒'), T('选了 AI 几乎不考虑的牌（倾向不到 1%）时，说明数值没那么可靠'))}${check('solo', T('“单独去掉时明显”的说明'), T('有的要素平均影响不明显，单独去掉它时变化却很大。遇到时在图下面说明'))}
       <h3>${T('东风战')}</h3>${check('east', T('东风战的提醒'), T('除了 Miai，AI 都把对局当成半庄。分析东风战时说明哪里不准'))}
       <h3>${T('时间轴')}</h3>${check('timeline', T('显示时间轴'), T('每一次选择的位置，点一下跳过去'))}${check('hardMark', T('标出攻防难局'), T('用底色标出，连续的几手连成一片'))}${check('splitMark', T('标出 AI 之间意见不一'), T('短线画成空心。同时用两个以上 AI 时才有'))}`;
+    flowRedo();
   }],
   layout: [() => T('界面布局'), layoutPane],
   keys: [() => T('快捷键与鼠标'), keysPane],
@@ -1224,6 +1229,17 @@ const TABS = {
 };
 const check = (k, name, note) => `<label class="opt"><span>${name}<small>${note}</small></span><input type="checkbox" data-k="${k}" ${set[k] ? 'checked' : ''}></label>`;
 const num = (k, name, note) => `<label class="opt"><span>${name}<small>${note}</small></span><span><input type="number" min="0" max="100" data-k="${k}" value="${set[k]}"> %</span></label>`;
+/** 分析牌谱时要告诉程序的设置 */
+const wanted = () => ({ remember: set.remember, flow: set.flow, threat: set.threat });
+/** 用现在的设置重新分析正在看的这份 */
+const redo = () => { const { id, players } = S.analysis; closeSettings(); runAnalysis(() => api(`analyses/${id}/redo`, wanted()), players); };
+/** “拆开副露和巡目”“副露三组以上”在分析时就定了：改了以后要重新分析才有效 */
+function flowRedo() {
+  const box = $('flow-redo'), was = S.analysis?.opts;
+  if (!box) return;
+  box.innerHTML = `<p class="note">${T('上面两项对以后分析的牌谱有效。')}</p>${was && (was.flow !== set.flow || was.threat !== set.threat) ? `<p class="edit-row"><button class="primary" id="flow-again">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
+  if ($('flow-again')) $('flow-again').onclick = redo;
+}
 /** data-k 的控件改了就记下；一页里可以有好几个 */
 function bindChecks(el) {
   el.onchange = e => {
@@ -1231,6 +1247,7 @@ function bindChecks(el) {
     if (!k) return;
     if (i.type === 'checkbox') set[k] = i.checked; else if (i.type === 'number') i.value = set[k] = clamp(+i.value || 0, 0, 100); else set[k] = i.value;
     saveSettings();
+    if (k === 'flow' || k === 'threat') flowRedo();
   };
 }
 
@@ -1453,7 +1470,7 @@ async function renderAis(el, data) {
   }
   $('ai-folder').onclick = () => api('ais/folder', {}).catch(e => el.insertAdjacentHTML('afterbegin', notice(e.message)));
   $('ai-scan').onclick = async () => { $('ai-scan').disabled = true; try { renderAis(el, await api('ais/scan', {})); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); } };
-  if ($('ai-redo')) $('ai-redo').onclick = () => { const { id, players } = S.analysis; closeSettings(); runAnalysis(() => api(`analyses/${id}/redo`, { remember: set.remember }), players); };
+  if ($('ai-redo')) $('ai-redo').onclick = redo;
   const comp = async (path, body) => { try { await api(path, body); } catch (e) { el.insertAdjacentHTML('afterbegin', notice(e.message)); return; } renderAis(el); };
   el.querySelectorAll('[data-install]').forEach(b => b.onclick = () => { b.disabled = true; comp('components/install', { name: b.dataset.install, variant: b.dataset.variant }); });
   el.querySelectorAll('[data-cancel-install]').forEach(b => b.onclick = () => { b.disabled = true; comp('components/cancel', {}); });

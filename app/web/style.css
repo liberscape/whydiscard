@@ -202,7 +202,7 @@ html[data-edge=xy], html[data-edge=xy] * { cursor: move !important; }
 .tag { font-size: 12px; font-weight: 600; padding: 1px 9px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); }
 .tag.bad, .tag.no { background: var(--warn-soft); color: var(--warn); }
 .answer .tag:not(.yes, .no) { background: var(--band); color: var(--ink-2); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
+.card { container: card / inline-size; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
 .card h3 { font-size: 15px; margin-bottom: 2px; }
 .card .lead { margin-bottom: 12px; color: var(--ink-2); }
 .card .lead b { color: var(--ink); }
@@ -447,6 +447,13 @@ pre { margin: 6px 0 0; background: var(--bg); border-radius: 8px; padding: 10px;
   .tl-row { grid-template-columns: max-content minmax(0, 1fr); }
   .tl-res { grid-column: 2; grid-row: 1; }
   .tl-ticks { grid-column: 1 / -1; grid-row: 2; height: 26px; }
+}
+/* 窗口不窄、但右边这一栏被拖窄了：同样要让出地方 */
+@container card (max-width: 430px) {
+  .bars .axis { display: block; }
+  .meter { display: none; }
+  .cand th, .cand td { padding-inline: 3px; white-space: normal; }
+  :lang(en) .cand .word { display: none; }
 }
 @media (max-width: 780px) {
   .bar-row { grid-template-columns: var(--name-s, 84px) 1fr 46px; gap: 6px; }

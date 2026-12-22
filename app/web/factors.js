@@ -13,14 +13,20 @@ const WHAT = {
   立直家拔的北: () => T('立直的那家如果没有拔北'),
 };
 
-export const whatOf = (name, three) => WHAT[name] ? WHAT[name](three) : /立直$/.test(name) ? T('{who}如果没有立直', { who: T(name.slice(0, 2)) }) : T('去掉这一项');
+/** turn：[现在第几巡, 当作第几巡]，有“巡目”这一项时才有 */
+export const whatOf = (name, three, turn) => WHAT[name] ? WHAT[name](three)
+  : name === '巡目' && turn ? T('如果现在不是第 {a} 巡，而是第 {b} 巡（手牌、进张和每张牌的安全程度都不变）', { a: turn[0], b: turn[1] })
+  : /立直$/.test(name) ? T('{who}如果没有立直', { who: T(name.slice(0, 2)) })
+  : /副露$/.test(name) ? T('{who}如果没有鸣过牌（打出的牌不变）', { who: T(name.slice(0, 2)) }) : T('去掉这一项');
 export const noiseTipOf = (n, three) => three
   ? T('原局面下两边的评分差。同一局面换成等价的牌重跑（比如 1 万和 9 万对调），数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) })
   : T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) });
 export const rowName = f => f?.riichi ? T('含立直的局面') : T('局面本身');
 export const baseTip = f => f.riichi
-  ? T('立直留着，把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目、立直等没有单独拆开的部分。')
-  : T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。');
+  ? f.turn ? T('立直留着，把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、立直等没有单独拆开的部分。') : T('立直留着，把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目、立直等没有单独拆开的部分。')
+  : f.turn ? T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河等没有单独拆开的部分。') : T('把下面的要素全部去掉之后剩下的倾向，包括手牌、牌河、巡目等没有单独拆开的部分。');
+/** “巡目”是和第几巡比，要直接写出来：各手退的巡数不一样 */
+export const turnNote = f => f.turn && f.items.some(x => x.name === '巡目') ? `<p class="note">${T('“巡目”比的是第 {a} 巡和第 {b} 巡。', { a: f.turn[0], b: f.turn[1] })}</p>` : '';
 export const NOTHING = () => T('这一手没有能单独剥离的要素（没有人立直、点数差别不大、手里没有宝牌……），只看得到两边合起来差多少。');
 
 const riichiOf = f => f.riichi.length === 1 ? esc(T(f.riichi[0].name)) : T('{who}的立直', { who: f.riichi.map(x => T(x.name.slice(0, 2))).join(T('和#并列')) });
@@ -93,7 +99,7 @@ export function factorOne(d, f, ctx) {
   const thr = fmtNum(f.clear);
   const row = (name, v, tip, cls = '', noise = 0) => `<div class="bar-row ${cls}" tabindex="0" data-tip="${esc(tip)}"><span class="name">${esc(name)}</span>
     <span class="plot" style="--band-w:${w(f.clear)}%"><i class="bar ${v < 0 ? 'neg' : ''}" style="width:${w(v)}%"></i>${noise ? `<i class="err" style="left:${50 + (v - noise) / scale * 50}%;width:${w(noise * 2)}%"></i>` : ''}</span><span class="val">${signed(v)}</span></div>`;
-  const tipOf = x => T('{what}，其余不变：合计从 {a} 变成 {b}。图上的 {v} 是把各种组合都试过后的平均影响。', { what: whatOf(x.name, ctx.three), a: signed(f.total), b: signed(f.total - x.single), v: signed(x.value) }) + (x.clear ? '' : T('小于 {n}，影响不明显。', { n: thr }));
+  const tipOf = x => T('{what}，其余不变：合计从 {a} 变成 {b}。图上的 {v} 是把各种组合都试过后的平均影响。', { what: whatOf(x.name, ctx.three, f.turn), a: signed(f.total), b: signed(f.total - x.single), v: signed(x.value) }) + (x.clear ? '' : T('小于 {n}，影响不明显。', { n: thr }));
   const top = f.items.filter(x => x.clear).map(x => esc(T(x.name)));
   const lead = Math.abs(f.total) < f.clear ? T('两边很接近。') : T('合起来偏向<b>{side}</b>。', { side: f.total > 0 ? A : B });
   const why = top.length > 1 ? T('影响最大的是<b>{x}</b>，其次是{y}。', { x: top[0], y: top[1] }) : top.length && f.items.length > 1 ? T('影响最大的是<b>{x}</b>，其余的影响都不明显。', { x: top[0] }) : top.length ? T('影响最大的是<b>{x}</b>。', { x: top[0] }) : f.items.length ? T('拆出来的要素影响都不明显。') : NOTHING();
@@ -102,14 +108,14 @@ export function factorOne(d, f, ctx) {
     ${row(rowName(f), f.base, baseTip(f))}
     ${f.items.map(x => row(T(x.name), x.value, tipOf(x), x.clear ? '' : 'faint')).join('')}
     ${row(T('合计'), f.total, noiseTipOf(f.noise, ctx.three), 'sum', f.noise)}</div>
-    ${premiseNote(f, ctx.ais)}<p class="note">${T('灰带以内（±{n}）影响不明显。各项会互相影响，所以不写成百分比。', { n: thr })}</p>${skippedNote(f)}
+    ${premiseNote(f, ctx.ais)}<p class="note">${T('灰带以内（±{n}）影响不明显。各项会互相影响，所以不写成百分比。', { n: thr })}</p>${turnNote(f)}${skippedNote(f)}
     ${ctx.set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }
 
 export function factorMulti(d, f, ctx) {
   const by = f.by, share = ctx.set.share !== false && f.items.length > 0, ok = by.map(x => x.state === 'ready');
   const [A, B] = sideNames(d, f, ctx.sayIn);
-  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), whatOf(x.name, ctx.three)])];
+  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), whatOf(x.name, ctx.three, f.turn)])];
   const raw = (x, key) => key ? x.items[key] : x.base;
   const thrOf = x => effectiveClear(0.5, x.noise, ctx.set.noiseClear), rule = ctx.set.noiseClear ? T('小于 0.5，或小于它自己花色波动的 2 倍') : T('小于 0.5');
   const sum = x => Math.abs(x.base) + Object.values(x.items).reduce((s, v) => s + Math.abs(v), 0) || 1;
@@ -146,6 +152,6 @@ export function factorMulti(d, f, ctx) {
   return `<div class="agree">${by.map(line).join('')}</div>${f.items.length ? '' : `<p class="lead">${f.riichi ? T('没有别的能单独剥离的要素。') : NOTHING()}</p>`}${safeNote(d, f, ctx)}
     <div class="bars"><div class="axis"><span></span><span class="ends"><span>‹ ${T('支持{side}', { side: B })}</span><span>${T('支持{side}', { side: A })} ›</span></span><span></span></div>
     ${rows.map(row).join('')}${total}</div>
-    ${premiseNote(f, ctx.ais)}<p class="note">${share ? T('占比 = 这一项 ÷ 这个 AI 各项（含“{row}”）绝对值之和。各 AI 的数值尺度不同（Miai、Akochan 的倾向更极端），按占比才好并排比较。淡色表示影响不明显（{rule}）；各项会互相影响，这些都是把各种组合试过后的平均。', { row: rowName(f), rule }) : T('数值是两边倾向的对数比，几个 AI 的单位相同：+1 表示两边的倾向相差约 2.7 倍。灰带（±{n}）按主 AI 画，淡色表示影响不明显（{rule}）。', { n: fmtNum(f.clear), rule })}</p>${skippedNote(f)}
+    ${premiseNote(f, ctx.ais)}<p class="note">${share ? T('占比 = 这一项 ÷ 这个 AI 各项（含“{row}”）绝对值之和。各 AI 的数值尺度不同（Miai、Akochan 的倾向更极端），按占比才好并排比较。淡色表示影响不明显（{rule}）；各项会互相影响，这些都是把各种组合试过后的平均。', { row: rowName(f), rule }) : T('数值是两边倾向的对数比，几个 AI 的单位相同：+1 表示两边的倾向相差约 2.7 倍。灰带（±{n}）按主 AI 画，淡色表示影响不明显（{rule}）。', { n: fmtNum(f.clear), rule })}</p>${turnNote(f)}${skippedNote(f)}
     ${ctx.set.combos ? `<details open><summary>${T('全部 {n} 种组合的重跑结果（主 AI）', { n: f.combos.length })}</summary><div class="combos"><table>${f.combos.map(c => `<tr><td>${c.removed.length ? T('去掉{names}', { names: c.removed.map(x => esc(T(x))).join(T('、')) }) : T('原局面')}</td><td>${signed(c.value)}</td></tr>`).join('')}</table></div></details>` : ''}`;
 }

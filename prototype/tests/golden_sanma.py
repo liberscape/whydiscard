@@ -41,5 +41,7 @@ with tempfile.TemporaryDirectory() as t:  # 2026-12-21 定的基准
     g = given(T[6, 40]['combos'], T[6, 40]['F'])
     for k, v in {'base': -0.782, 'without': 4.929}.items():
         ck('(6, 40) 立直前提 ' + k, g[k], v)
+    ck('(3, 97) 比的是哪两巡', T[3, 97]['turn'], [15, 8])  # 2026-12-22 拆出巡目
+    ck('(3, 97) 巡目', T[3, 97]['shapley']['巡目'], -0.847)
 print('\n全部通过' if not bad else f'\n{bad} 项失败')
 sys.exit(bool(bad))
