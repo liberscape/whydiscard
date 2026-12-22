@@ -84,4 +84,17 @@ function buildCombos(F, strip) {
   return { F: cur, all: res.ok ? res.all : null, skipped };
 }
 
-module.exports = { rng, newest, pickDealerShift, buildCombos };
+/**
+ * 读第 i 局（从 0 数）。内容残缺时，解析会在半路上冒出 TypeError 之类的程序错误，使用者看不懂，换成说得清楚的话；
+ * 我们自己抛的 Error 已经写明原因，照原样；any 是连这些也换掉（majiang-core 的报错只有一串手牌）。
+ */
+function guard(i, read, any) {
+  try {
+    return read();
+  } catch (e) {
+    if (e.constructor === Error && !any) throw e;
+    throw Error(`第 ${i + 1} 局读不出来，内容可能不完整（${e.message}）。请重新保存这份牌谱再试`);
+  }
+}
+
+module.exports = { rng, newest, pickDealerShift, buildCombos, guard };

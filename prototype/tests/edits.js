@@ -135,12 +135,12 @@ ck('三人：自己立直后开局点数<1000 被拦', selfR3Err.includes('自�
 const evKakan = ev.slice(0, 13); // 停在下家加杠 m550-5 那一步
 ck('四人：别家加杠时 table.asked 正确', table(C.view(evKakan, 0, evKakan.length - 1), 0).asked, { who: '下家', t: '5m', by: 'kakan' });
 
-const rTriple = parseRound('N0|0|0|0|25000,25000,25000,25000|1m|1m2m3m4m5m6m7m8m9m1p2p3p4p|1s2s3s4s5s6s7s8s9s5p6p7p8p|1z2z3z4z5z6z7z1m2m3m4m5m6m|1z2z3z4z5z6z7z1s2s3s4s5s6s T09p D09p_ L5@0');
+const rTriple = parseRound('N0|0|0|0|25000,25000,25000,25000|1m|1m2m3m4m5m6m7m8m9m1p2p3p4p5p|1s2s3s4s5s6s7s8s9s5p6p7p8p|1z2z3z4z5z6z7z1m2m3m4m5m6m|1z2z3z4z5z6z7z1s2s3s4s5s6s T09p D09p_ L5@0');
 ck('四人：L5 保留途中流局类型', rTriple.res, { type: '途中流局', why: 5, seat: 0 });
 // 脚本不认识的事件记成 ?事件名（特殊规则才有）。跳过会分析出错的牌局，要明说不支持
 const refuse = f => { try { f(); return '没有报错'; } catch (e) { return e.message; } };
 ck('四人、三人：有不认识的事件就拒绝并说明', [
-  refuse(() => parseRound('N0|0|0|0|25000,25000,25000,25000|1m|1m2m3m4m5m6m7m8m9m1p2p3p4p|1s2s3s4s5s6s7s8s9s5p6p7p8p|1z2z3z4z5z6z7z1m2m3m4m5m6m|1z2z3z4z5z6z7z1s2s3s4s5s6s ?ChangeTile T09p')),
+  refuse(() => parseRound('N0|0|0|0|25000,25000,25000,25000|1m|1m2m3m4m5m6m7m8m9m1p2p3p4p5p|1s2s3s4s5s6s7s8s9s5p6p7p8p|1z2z3z4z5z6z7z1m2m3m4m5m6m|1z2z3z4z5z6z7z1s2s3s4s5s6s ?ChangeTile T09p')),
   refuse(() => S.parseRound('N0|0|0|0|35000,35000,35000|1p|1p2p3p4p5p6p7p8p9p1s2s3s4s1z|5s6s7s8s9s1z2z3z4z5z6z7z1p|1s2s3s4s5s6s7s8s9s1z2z3z4z ?ChangeTile')),
 ].map(x => x.includes('不认识的事件 ChangeTile')), [true, true]);
 

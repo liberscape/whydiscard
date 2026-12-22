@@ -2,6 +2,7 @@
 // 插件保存的 majsoul-compact-1 → 内部格式（电脑麻将风格的事件，l = 本局座位，0 为亲家）
 // 记号：N 开局 | T 摸牌 | D 打牌(_ 摸切 * 立直) | C 吃(0)碰(1)明杠(2) | G 加杠(2)暗杠(3) | H 和 | L 途中流局 | W 荒牌流局；尾部 d... = 当前全部宝牌指示牌
 const C = require('./core'),
+  { guard } = require('./common'),
   fs = require('fs');
 const t = s => s[1] + s[0],
   ts = s => (s.match(/\d[mpsz]/g) || []).map(t),
@@ -21,6 +22,7 @@ function parseRound(line) {
     H = hs.map(ts),
     ev = [];
   const z0 = H[J].pop();
+  if (H.length != 4 || H.some(h => h.length != 13)) throw RangeError('tiles ' + H.map(h => h.length).join('/')); // 配牌少了牌
   ev.push(
     {
       qipai: {
@@ -109,7 +111,7 @@ function load(f) {
   if (s[0] == '{') {
     const j = JSON.parse(s);
     if (j.format != 'majsoul-compact-1') throw Error('不支持的牌谱格式: ' + j.format);
-    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...parseRound(r), ura: ts(String((j.ura || [])[i] || '')) })) };
+    return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: ts(String((j.ura || [])[i] || '')) })) };
   }
   return { uuid: '', names: ['', '', '', ''], rounds: s.split('\n').map(parseRound) };
 }

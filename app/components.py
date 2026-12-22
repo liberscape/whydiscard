@@ -190,6 +190,9 @@ def _run(cmd, label, env=None):
                          env=e, creationflags=_flags())
     with _lock:
         JOB['proc'] = p
+        late = JOB.get('cancel')
+    if late:                                     # 刚好在启动它的那一瞬间点了取消：cancel() 那时还拿不到它
+        p.kill()
     for line in p.stdout:
         line = line.rstrip()
         if line:
@@ -203,6 +206,9 @@ def _run(cmd, label, env=None):
             raise Cancelled
     if p.returncode != 0:
         raise RuntimeError(T('{what}失败（退出码 {c}），详细输出见安装记录', what=label, c=p.returncode))
+
+
+ONLY_FOR_RIICHILM = ('python', 'tools')         # 它专用的 Python 和下载工具 uv。没有装好的环境时，留着也没用
 
 
 def _uv():
@@ -349,7 +355,7 @@ def install(name, variant=None):
         except Exception as e:                  # 失败原因原样给使用者看
             err = why(e)
         if err:
-            for d in ('riichilm-new', 'riichilm-dl', '.uv-cache'):
+            for d in ('riichilm-new', 'riichilm-dl', '.uv-cache', *(() if riichilm() else ONLY_FOR_RIICHILM)):
                 shutil.rmtree(root() / d, ignore_errors=True)
         with _lock:
             JOB.update(done=True, error=err, text=err or T('安装完成'), pct=None if err else 1, seconds=round(time.time() - JOB['started']))
@@ -383,13 +389,13 @@ def _delete(*names):
 
 
 def remove(name):
-    """删掉一个组件（界面上先让使用者确认）。RiichiLM 连同只给它用的 Python 一起删"""
+    """删掉一个组件（界面上先让使用者确认）。RiichiLM 连同只给它用的 Python 和下载工具一起删"""
     with _lock:
         if JOB and not JOB.get('done'):
             raise RuntimeError(T('正在安装，先等它结束或取消'))
     if name == 'riichilm':
         _stop_using()
-        _delete('riichilm', 'riichilm-old', 'python', '.uv-cache')
+        _delete('riichilm', 'riichilm-old', '.uv-cache', *ONLY_FOR_RIICHILM)
         _size_cache.clear()
     elif name == 'akochan':
         models.forget('akochan')

@@ -1,6 +1,5 @@
 """只监听本机的小型网页服务（标准库，无额外依赖）。"""
 import json
-import mimetypes
 import os
 import re
 import sys
@@ -17,6 +16,7 @@ WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
 USERSCRIPT = os.path.join(service.ROOT, 'userscript', 'majsoul_record_saver.user.js')
 MAX_BODY = 20 * 1024 * 1024
 MAX_WEIGHTS = 8 * 1024 ** 3
+KINDS = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json'}     # 不查电脑上登记的文件类型，那里可能被别的软件改过
 TEXTS = {'/LICENSE.txt': 'LICENSE', '/THIRD_PARTY_NOTICES.txt': 'THIRD_PARTY_NOTICES.md'}      # 许可证和第三方声明，“关于”里点开看
 KEEP = 5                                   # 内存里最多保留最近几次分析
 analyses = {}
@@ -307,14 +307,18 @@ class Handler(BaseHTTPRequestHandler):
         f = os.path.normpath(os.path.join(WEB, path.lstrip('/') or 'index.html'))
         if not f.startswith(WEB + os.sep) or not os.path.isfile(f):
             return self._send(404, {'error': T('没有这个页面')})
-        kind = mimetypes.guess_type(f)[0] or 'application/octet-stream'
-        kind = {'.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}.get(os.path.splitext(f)[1], kind)
+        kind = KINDS.get(os.path.splitext(f)[1], 'application/octet-stream')
         with open(f, 'rb') as h:
             self._send(200, h.read(), kind + ('; charset=utf-8' if kind.startswith('text/') else ''))
 
+    def _skip(self, left):
+        """拒绝以后把剩下的内容读完丢掉：不读完就断开，浏览器只知道连接断了，看不到原因"""
+        while left > 0 and (b := self.rfile.read(min(left, 1 << 20))):
+            left -= len(b)
+
     def _add_weights(self):
         """放入权重：请求体就是文件本身（几百 MB），边收边写，不放进内存"""
-        self.close_connection = True                                   # 中途拒绝时剩下的内容不再读
+        self.close_connection = True
         if not self._local() or self.headers.get_content_type() != 'application/octet-stream':
             return self._send(403, {'error': T('只允许从本机界面访问')})
         n = self._content_length()
@@ -323,9 +327,17 @@ class Handler(BaseHTTPRequestHandler):
         name = parse_qs(urlsplit(self.path).query).get('name', [''])[0]
         if n > MAX_WEIGHTS:
             return self._send(413, {'error': T('文件太大，不像是权重。')})
+        left = n
+
+        def read(k):
+            nonlocal left
+            b = self.rfile.read(min(k, left))
+            left -= len(b)
+            return b
         try:
-            return self._send(200, models.add(name, n, self.rfile.read))
+            return self._send(200, models.add(name, n, read))
         except ValueError as e:
+            self._skip(left)                                           # 比如磁盘写满了，文件才收到一半
             return self._send(400, {'error': e.args[0]})
 
     def do_POST(self):
@@ -340,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {'error': T('请求格式不对')})
         if n > MAX_BODY:
             self.close_connection = True
+            self._skip(n if n <= MAX_WEIGHTS else 0)
             return self._send(413, {'error': T('文件太大，不像是一份牌谱。')})
         try:
             q = json.loads(self.rfile.read(n))

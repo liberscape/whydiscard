@@ -14,7 +14,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from . import local
+from . import __version__, local
 from .i18n import T
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -218,9 +218,10 @@ def scan(force=False):
         for f in files:
             st = os.stat(f)
             key = os.path.normcase(os.path.abspath(f))
-            hit = index.get(key)
-            if not (hit and hit.get('size') == st.st_size and hit.get('mtime') == st.st_mtime_ns):
-                hit = {'size': st.st_size, 'mtime': st.st_mtime_ns, **_identify(f)}
+            hit, side = index.get(key), _side_mtime(f)
+            if not (hit and hit.get('size') == st.st_size and hit.get('mtime') == st.st_mtime_ns and hit.get('side') == side
+                    and (not hit.get('problem') or hit.get('app') == __version__)):          # 以前认不出来的，换了版本再认一次
+                hit = {'size': st.st_size, 'mtime': st.st_mtime_ns, 'side': side, 'app': __version__, **_identify(f)}
             fresh[key] = hit
             if hit['sha256'] in seen:
                 continue                                    # 同一份文件放了两处，只列一次
@@ -249,6 +250,14 @@ def scan(force=False):
 WEIGHT_TYPES = ('.pth', '.pt', '.safetensors')
 
 
+def _side_mtime(path):
+    """RiichiLM 的 .pt 靠旁边同名的 .json 才认得出来：.json 后来才放进去、或者换过，都要重新认。没有就是 None"""
+    try:
+        return os.stat(os.path.splitext(path)[0] + '.json').st_mtime_ns if path.lower().endswith('.pt') else None
+    except OSError:
+        return None
+
+
 def _is_riichilm_config(path):
     try:
         with open(path, encoding='utf-8') as h:
@@ -262,7 +271,7 @@ def _is_riichilm_config(path):
 def add(name, size, read):
     """界面上选的或拖进来的权重：边收边写进模型文件夹，认得出来才留下。read(n) 读下一段。
 
-    返回 scan() 里的那一条（RiichiLM 配套 .json 配置返回 {'name', 'sidecar': True}）。文件不能用时抛 ValueError(原因)，不留下任何东西"""
+    返回 scan() 里的那一条（先放 RiichiLM 配套的 .json、还没放 .pt 时返回 {'name', 'sidecar': True}）。文件不能用时抛 ValueError(原因)，不留下任何东西"""
     name = os.path.basename(str(name).replace('\\', '/')).strip().lstrip('.')
     low = name.lower()
     is_json = low.endswith('.json')
@@ -284,13 +293,16 @@ def add(name, size, read):
                 raise ValueError(T('请选权重文件（.pth、.pt 或 .safetensors）。'))
             with _lock:
                 os.replace(tmp / name, folder() / name)
-            return {'name': name, 'sidecar': True}
+                pt = os.path.splitext(folder() / name)[0] + '.pt'
+                return next((e for e in scan() if os.path.normcase(e['file']) == os.path.normcase(pt)), {'name': name, 'sidecar': True})
         if low.endswith('.pt'):
             side = folder() / (Path(name).stem + '.json')
             if side.exists():
                 shutil.copyfile(side, tmp / side.name)
         info = _identify(str(tmp / name))
         if info.get('problem'):
+            if low.endswith('.pt') and not side.exists():
+                raise ValueError(T('认不出这个 .pt 文件。如果是 RiichiLM 的权重，请和配套的同名 .json 一起放入；不是的话，可能没有下载完整，请重新下载。'))
             why = T(info['problem'][0], **info['problem'][1])
             raise ValueError(T('这个文件不能用：{why}。可能没有下载完整，请重新下载。', why=why))
         with _lock:

@@ -14,7 +14,7 @@ from unittest import mock
 
 REAL_MODELS = os.path.join(os.path.expanduser('~'), '.nazekiru', 'models')     # 使用者自己下载的 AI（有才测）
 
-from app import explain, models, service, window
+from app import explain, i18n, models, server, service, window
 from app.server import analyses, make_server
 from app.service import Analysis, UserError
 
@@ -216,6 +216,16 @@ class 示例牌谱(unittest.TestCase):
             Analysis(json.dumps(j), 0)
         self.assertIn('不认识的记号', str(c.exception))
 
+    def test_内容残缺的牌谱不把程序错误丢给使用者(self):
+        for demo in (service.DEMO, service.DEMO.replace('demo.json', 'sanma.json')):
+            j = json.loads(read(demo))
+            for bad in ('', j['rounds'][1][:30], j['rounds'][1].split('|')[0], ' '.join([j['rounds'][1].split(' ')[0][:-2], *j['rounds'][1].split(' ')[1:]])):
+                with self.assertRaises(UserError) as c:
+                    Analysis(json.dumps({**j, 'rounds': [j['rounds'][0], bad]}), 0)
+                said = c.exception.args[0]
+                self.assertRegex(said, '第 2 局读不出来|不是三人麻将的牌谱')
+                self.assertNotRegex(i18n.render(said, 'en'), '[一-鿿]')
+
 
 class 本机服务(unittest.TestCase):
     @classmethod
@@ -271,6 +281,12 @@ class 本机服务(unittest.TestCase):
         self.assertEqual((code, len(r['steps']) + 1), (200, o['rounds'][0]['steps']))
         self.assertEqual(self.ask('GET', f'/api/analyses/{o["id"]}/rounds/99')[0], 400)
 
+    def test_文件太大时说得出原因(self):
+        """要读完再回答：没读完就断开，浏览器只会说连不上本机程序"""
+        code, r = self.ask('POST', '/api/inspect', {'text': 'x' * (server.MAX_BODY + 5_000_000)})
+        self.assertEqual(code, 413)
+        self.assertIn('不像是一份牌谱', r['error'])
+
     def test_端口被占用时报错而不是悄悄共用(self):
         with self.assertRaises(OSError):
             make_server(self.port)
@@ -279,6 +295,9 @@ class 本机服务(unittest.TestCase):
         for h in ({}, {'Origin': 'chrome-extension://dhdgffkkebhmkfjojejmpbldmpobfkfo'}):
             code, text = self.ask('GET', '/majsoul_record_saver.user.js', **h)
             self.assertEqual((code, text.startswith('// ==UserScript==')), (200, True))
+
+    def test_界面的每种文件都认得类型(self):
+        self.assertLessEqual({os.path.splitext(n)[1] for n in os.listdir(server.WEB)}, set(server.KINDS))
 
     def test_只接受本机界面的请求(self):
         self.assertEqual(self.ask('GET', '/api/status', Host='evil.example')[0], 403)
@@ -344,6 +363,42 @@ class 第一次打开(unittest.TestCase):
                 self.assertEqual((code, bool(r['error'])), (400, True), name)
         self.assertEqual([x for x in self.left() if x != '.index-2.json'], [])
         self.assertTrue(self.ask('GET', '/api/status')[1]['setup'])
+
+    def test_收到一半就写不下去时说得出原因(self):
+        def add(name, size, read):
+            read(1000)
+            raise ValueError('写不进模型文件夹')
+        with mock.patch.object(models, 'add', add):
+            self.assertEqual(self.ask('POST', '/api/ais/import?name=a.pth', b'x' * 30_000_000), (400, {'error': '写不进模型文件夹'}))
+
+    def test_RiichiLM_的权重先放后放配套文件都认得出(self):
+        cfg = json.dumps({'model': {'name': 'qwen3', 'input_schema': 'majang-policy-v1', 'num_hidden_layers': 2, 'hidden_size': 8}}).encode()
+        folder = models.folder()
+        code, r = self.ask('POST', '/api/ais/import?name=mine.pt', b'not a known one')
+        self.assertEqual(code, 400)
+        self.assertIn('.json', r['error'])
+        (folder / 'mine.pt').write_bytes(b'not a known one')                     # 自己放进文件夹的，先扫描过一次
+        self.assertIsNone(models.scan()[0]['kind'])
+        code, e = self.ask('POST', '/api/ais/import?name=mine.json', cfg)
+        self.assertEqual((code, e['kind'], os.path.basename(e['file'])), (200, 'riichilm', 'mine.pt'))
+        self.assertEqual(models.scan()[0]['kind'], 'riichilm')
+        os.remove(folder / 'mine.json')
+        self.assertIsNone(models.scan()[0]['kind'])
+        code, e = self.ask('POST', '/api/ais/import?name=other.json', cfg)       # 先放 .json
+        self.assertEqual((code, e), (200, {'name': 'other.json', 'sidecar': True}))
+        self.assertEqual(self.ask('POST', '/api/ais/import?name=other.pt', b'another one')[1]['kind'], 'riichilm')
+        self.assertEqual(self.ask('POST', '/api/ais/import?name=x.json', b'{"rounds": []}')[0], 400)
+
+    def test_以前认不出的权重_换了版本再认一次(self):
+        (models.folder() / 'new.pth').write_bytes(b'something new')
+        with mock.patch.object(models, '_identify', wraps=models._identify) as again:
+            models.scan()
+            models.scan()
+            self.assertEqual(again.call_count, 1)
+            with mock.patch.object(models, '__version__', '99.0.0'):
+                models.scan()
+                models.scan()
+            self.assertEqual(again.call_count, 2)
 
     def test_别的网站不能塞文件(self):
         self.assertEqual(self.ask('POST', '/api/ais/import?name=a.pth', b'x', Origin='https://evil.example')[0], 403)

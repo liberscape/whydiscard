@@ -15,7 +15,7 @@ The installer also contains the third-party components below. Their full license
 | Janri (GrandDuke1106) — inside `vendor/nazekiru_janri.dll` | commit `30bb9d7782bf63a47a954131b2ae59ab70883a4c` | MIT | https://github.com/GrandDuke1106/Janri |
 | Mikiri (nanomena) — format and projection logic followed by `prototype/miai_gpu` and `prototype/py/miai.py`; the engine itself is not included | — | MIT | https://github.com/nanomena/mikiri |
 | @kobalab/majiang-core (Satoshi Kobayashi) | see its `package.json` | MIT | https://github.com/kobalab/majiang-core |
-| Node.js — `node/node.exe`, unmodified | 26.7.0 | MIT and others | https://nodejs.org/ |
+| Node.js — `node/node.exe`, unmodified | 26.15.1 | MIT and others | https://nodejs.org/ |
 | Python (embeddable package) | 3.13.17 | PSF License | https://www.python.org/ |
 | JAX, jaxlib | 0.12.1 | Apache-2.0 and others | https://github.com/jax-ml/jax |
 | NumPy (with OpenBLAS) | 2.5.5 | BSD-3-Clause and others | https://numpy.org/ |

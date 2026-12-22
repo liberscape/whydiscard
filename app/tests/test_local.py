@@ -1,9 +1,11 @@
 """启动、端口、界面设置和其他存在本机的小文件。不载入 AI，几秒跑完：python -m unittest app.tests.test_local"""
+import base64
 import http.client
 import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -227,6 +229,22 @@ class 联网(unittest.TestCase):
             names = {v for c in net.context().get_ca_certs() for x in c['subject'] for k, v in x if k == 'commonName'}
         self.assertTrue({'USERTrust ECC Certification Authority', 'ISRG Root X1', 'GTS Root R4'} <= names)
 
+    def test_不信任私钥已经泄露的证书机构(self):
+        try:
+            import certifi
+        except ImportError:
+            self.skipTest('没装 certifi')
+        c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        c.load_verify_locations(certifi.where())
+        root = next(d for d, x in zip(c.get_ca_certs(True), c.get_ca_certs()) if 'ISRG Root X1' in str(x['subject']))
+        self.assertEqual(base64.b64encode(bytes.fromhex(net._key_digest(root))).decode(), 'C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=')      # Let's Encrypt 公布的值
+        self.assertIs(net.context().sslsocket_class, net._Socket)
+        with mock.patch.object(ssl.SSLSocket, 'do_handshake'), mock.patch.object(ssl.SSLSocket, 'get_verified_chain', return_value=[root]):
+            s = net._Socket.__new__(net._Socket)
+            s.do_handshake()
+            with mock.patch.object(net, 'DISTRUSTED', {net._key_digest(root)}), self.assertRaises(ssl.SSLCertVerificationError):
+                s.do_handshake()
+
     def test_对外联网都走同一处(self):
         for f in (service.ROOT + '/app/' + n for n in os.listdir(service.ROOT + '/app') if n.endswith('.py')):
             with open(f, encoding='utf-8') as h:
@@ -314,6 +332,33 @@ class 组件(临时目录):
                     break
                 time.sleep(.05)
         self.assertFalse(cache.exists())
+
+    def test_刚启动下载程序时点取消也马上停(self):
+        def say(text, pct=None):                    # 检查完有没有取消，到拿到进程之间，使用者点了取消
+            components.JOB['cancel'] = True
+        t = time.time()
+        with mock.patch.object(components, '_say', say), self.assertRaises(components.Cancelled):
+            components._run([sys.executable, '-c', 'import time; time.sleep(30)'], '下载')
+        self.assertLess(time.time() - t, 15)
+
+    def test_删除时连下载工具一起删(self):
+        def leftovers():
+            for d in ('python', 'tools/uv', '.uv-cache'):
+                (components.root() / d).mkdir(parents=True, exist_ok=True)
+        leftovers()
+        components.remove('riichilm')
+        self.assertEqual(list(components.root().iterdir()), [])
+        for installed in (False, True):             # 没装成：以前没有能用的就全清掉，有的话它的 Python 要留着
+            leftovers()
+            if installed:
+                self.put(self.c, 'cpu')
+            with mock.patch.object(components, '_install_riichilm', side_effect=RuntimeError('断网')):
+                components.install('riichilm', 'cpu')
+                for _ in range(100):
+                    if components.JOB.get('done'):
+                        break
+                    time.sleep(.05)
+            self.assertEqual(sorted(x.name for x in components.root().iterdir()), ['python', 'riichilm', 'tools'] if installed else [])
 
     def test_装好才换上去(self):
         self.install(lambda cmd, *a, **k: None)

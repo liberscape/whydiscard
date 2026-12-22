@@ -18,6 +18,7 @@ from .i18n import T
 from .service import UserError
 
 TIMEOUT = 180                              # 两次收到数据之间最多等多久（秒）
+SHOW_EVERY = .2                          # 边收边显示时，最多每隔几秒更新一次过程记录
 LIMITS = {'tests': (1, 10, 4), 'tokens': (4000, 400000, 40000)}     # 下限、上限、默认
 
 
@@ -129,8 +130,16 @@ class Cancelled(Exception):
 
 def estimate(text):
     """服务商不返回用量时的粗略估计：汉字约 1 个 token，其余约 3.5 个字符 1 个"""
-    wide = sum(ord(c) > 0x2E80 for c in text)
-    return int(wide + (len(text) - wide) / 3.5) + 1
+    return _tokens(*_count(text))
+
+
+def _count(text):
+    """(汉字等宽字符数, 总字数)。边收边累加时用，不必每次从头数"""
+    return sum(ord(c) > 0x2E80 for c in text), len(text)
+
+
+def _tokens(wide, size):
+    return int(wide + (size - wide) / 3.5) + 1
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -206,7 +215,12 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
     redact = lambda s: s.replace(cfg['key'], '***') if cfg['key'] else s
     prompt = sum(estimate(m['content']) for m in messages)
     body = {**cfg['extra'], 'model': cfg['model'], 'messages': messages, 'stream': True, 'stream_options': {'include_usage': True}}
-    start, raw, thinking, usage, finish, model = time.perf_counter(), '', '', None, None, cfg['model']
+    start, usage, finish, model = time.perf_counter(), None, None, cfg['model']
+    raws, thinks, wide, size, shown = [], [], 0, 0, None
+
+    def show():
+        text, inner = _split_think(''.join(raws))
+        progress(text, ''.join(thinks) or inner)
     try:
         try:
             r = _open(cfg, body)
@@ -241,14 +255,22 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
                     usage, model = j.get('usage') or usage, j.get('model') or model
                     for c in (j.get('choices') or [])[:1]:
                         a, b = _piece(c)
-                        raw, thinking, finish = raw + a, thinking + b, c.get('finish_reason') or finish
+                        finish = c.get('finish_reason') or finish
                         if a or b:
-                            text, inner = _split_think(raw)
-                            progress(text, thinking or inner)
-                    if prompt + estimate(raw + thinking) > budget:
+                            raws.append(a)
+                            thinks.append(b)
+                            w, n = _count(a + b)
+                            wide, size = wide + w, size + n
+                            now = time.perf_counter()
+                            if shown is None or now - shown >= SHOW_EVERY:     # 每收到几个字都把全文重新整理一遍，越长越慢
+                                shown = now
+                                show()
+                    if prompt + _tokens(wide, size) > budget:
                         finish = 'budget'
                         break
         finally:
+            if raws:                                                   # 中途断开时，过程记录里也要有断开前收到的全部内容
+                show()
             if on_open:
                 on_open(None)
     except urllib.error.HTTPError as e:
@@ -267,6 +289,7 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
         if cancelled():
             raise Cancelled(T('使用者停止了这次提问')) from None
         raise LLMError(T('服务商的回应中断或格式不对（{e}）。请检查接口地址，或稍后再试。', e=type(e).__name__)) from None
+    raw, thinking = ''.join(raws), ''.join(thinks)
     text, inner = _split_think(raw)
     tokens = (usage or {}).get('total_tokens') or sum((usage or {}).get(k) or 0 for k in ('prompt_tokens', 'completion_tokens'))
     return {'text': redact(text), 'thinking': redact(thinking or inner), 'tokens': tokens or prompt + estimate(raw + thinking),

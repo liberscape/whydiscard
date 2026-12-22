@@ -4,7 +4,7 @@
 // 规则：没有 2～8 万，没有吃，35000 点起，东南各 3 局，拔北算宝牌并补一张牌，指示牌 1万→9万→1万，自摸时少收一家（自摸损）。
 // 座位 0 是东 1 局的亲家。拔北的事件是 kita，紧接着是同一家补牌的 tsumo。
 const fs = require('fs'),
-  { rng, newest, pickDealerShift } = require('./common'),
+  { rng, newest, pickDealerShift, guard } = require('./common'),
   { Util, Shoupai, rule } = (require('./edits'), require('@kobalab/majiang-core')), // 加载 edits 以启用更快的向听计算
   { named, basic, up, LIMIT } = require('./score');
 const FORMAT = 'majsoul-compact-3p-1',
@@ -40,6 +40,7 @@ function parseRound(line) {
     scores = sc.split(',').map(Number);
   if (H.length != 3 || scores.length != 3) throw Error('不是三人麻将的牌谱');
   const first = H[J].pop();
+  if (H.some(h => h.length != 13)) throw RangeError('tiles ' + H.map(h => h.length).join('/')); // 配牌少了牌
   const ev = [
     { type: 'start_kyoku', bakaze: 'ESWN'[ch], dora_marker: tls(dora)[0], kyoku: J + 1, honba: +ben, kyotaku: +lb, oya: J, scores, tehais: H },
     { type: 'tsumo', actor: J, pai: first },
@@ -105,7 +106,7 @@ function parseRound(line) {
 }
 function load(f) {
   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-  return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...parseRound(r), ura: tls((j.ura || [])[i] || '') })) };
+  return { uuid: j.uuid, names: j.names, rounds: j.rounds.map((r, i) => ({ ...guard(i, () => parseRound(r)), ura: tls((j.ura || [])[i] || '') })) };
 }
 /** 界面走一步 = 一个事件；宣布立直、打出宣言牌、立直成立合起来算一步。返回每一步最后一个事件的下标 */
 function stepEnds(ev) {

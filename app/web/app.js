@@ -63,11 +63,11 @@ async function welcome(error) {
   </section>`;
   api('history').then(x => pastList(x), () => {});
   const drop = $('drop');
-  $('file').onchange = e => e.target.files[0] && load(e.target.files[0]);
+  $('file').onchange = e => { load([...e.target.files]); e.target.value = ''; };
   $('demo').onclick = () => inspect({ demo: '4p' });
   $('demo3').onclick = () => inspect({ demo: '3p' });
   for (const n of ['dragover', 'dragleave', 'drop']) drop.addEventListener(n, e => { e.preventDefault(); drop.classList.toggle('over', n === 'dragover'); });
-  drop.addEventListener('drop', e => e.dataTransfer.files[0] && load(e.dataTransfer.files[0]));
+  drop.addEventListener('drop', e => load([...e.dataTransfer.files]));
   const st = await api('status').catch(e => ({ problem: e.message }));
   if (!$('setup')) return;
   if (st.problem) $('msg').innerHTML = notice(st.problem);
@@ -85,32 +85,62 @@ function setupGuide(x, other, done) {
     <ol><li>${sanma ? T('打开 {link}，在页面里找到 {file}（约 {m} MB），点它下载。使用条件写在那个项目的说明里：可以用来个人学习和复盘，不能商用。', p) : T('打开 {link}，点“Files and versions”，再点 {file} 右边的下载图标（约 {m} MB）。使用条件写在那一页。', p)}
         <br><span class="quiet">${sanma ? T('下载页打不开？它在海外网站 GitHub 上，有的地区要用网络代理才能打开。') : abroad()}</span></li>
       <li>${T('下载完成后，把文件拖到下面，或点一下选择它。')}</li></ol>
-    <label class="drop small" id="wdrop"><input type="file" id="wfile" accept=".pth,.pt,.safetensors"><b>${T('放入权重文件')}</b><span class="quiet">${T('会复制到模型文件夹，并核对是否和原页面的一致')}</span></label>
+    <label class="drop small" id="wdrop"><input type="file" id="wfile" accept=".pth,.pt,.safetensors,.json" multiple><b>${T('放入权重文件')}</b><span class="quiet">${T('会复制到模型文件夹，并核对是否和原页面的一致')}</span></label>
     <div id="wmsg" role="status"></div>
     <p class="note">${T('想用别的 AI，或想自己放文件：')}<button class="link" id="setup-ai">${T('打开“日麻 AI”设置')}</button></p>
     ${other ? `<p class="note">${sanma ? T('想先分析四人麻将：') : T('想先分析三人麻将：')}<button class="link" id="setup-other">${sanma ? T('改放四人麻将的权重') : T('改放三人麻将的权重')}</button></p>` : ''}</section>`;
   $('setup-ai').onclick = () => showSettings('ai');
   if (other) $('setup-other').onclick = () => setupGuide(other, x);
   const drop = $('wdrop');
-  const put = async f => {
-    if (!f || drop.classList.contains('busy-drop')) return;
-    if (!/\.(pth|pt|safetensors)$/i.test(f.name)) { $('wmsg').innerHTML = notice(T('请选权重文件（.pth、.pt 或 .safetensors）。')); return; }
+  const put = async files => {
+    if (!files.length || drop.classList.contains('busy-drop')) return;
+    if (!files.every(f => WEIGHTS.test(f.name) || SIDE.test(f.name))) { $('wmsg').innerHTML = notice(T('请选权重文件（.pth、.pt 或 .safetensors）。')); return; }
     drop.classList.add('busy-drop');
     $('wmsg').innerHTML = `<div class="pending"><i></i>${T('正在复制并核对，通常只要几秒')}</div>`;
     try {
-      const e = await importWeights(f), bad = e.problem;
+      const e = await importAll(files), bad = e.problem;
+      if (e.sidecar) { $('wmsg').innerHTML = sideNote(e); drop.classList.remove('busy-drop'); return; }
       if (done && !bad && e.players === x.players) return done();
       if (done) throw Error(bad ? T('已放入 {name}，但还不能用：{why}', { name: e.name, why: bad }) : sanma ? T('已放入 {name}，但它不能分析三人麻将。', { name: e.name }) : T('已放入 {name}，但它不能分析四人麻将。', { name: e.name }));
       await welcome(bad ? T('已放入 {name}，但还不能用：{why}', { name: e.name, why: bad }) : '');
-      if (!bad && $('msg')) $('msg').innerHTML = `<div class="hint" role="status">${esc(e.known ? T('已放好 {name}，文件和原页面的一致。现在可以导入牌谱，或先看示例。', { name: e.name }) : T('已放好 {name}。本软件不认识这份权重，没法核对它是否完整，但可以用。', { name: e.name }))}</div>`;
+      if (!bad && $('msg')) $('msg').innerHTML = readyNote(e);
     } catch (e) { if ($('wmsg')) { $('wmsg').innerHTML = notice(e.message); drop.classList.remove('busy-drop'); } }
   };
-  $('wfile').onchange = e => { put(e.target.files[0]); e.target.value = ''; };
+  $('wfile').onchange = e => { put([...e.target.files]); e.target.value = ''; };
   for (const n of ['dragover', 'dragleave', 'drop']) drop.addEventListener(n, e => { e.preventDefault(); drop.classList.toggle('over', n === 'dragover'); });
-  drop.addEventListener('drop', e => put(e.dataTransfer.files[0]));
+  drop.addEventListener('drop', e => put([...e.dataTransfer.files]));
+}
+const WEIGHTS = /\.(pth|pt|safetensors)$/i, SIDE = /\.json$/i;                // SIDE：RiichiLM 的 .pt 旁边要有同名的 .json 才认得出来
+const sideNote = e => `<div class="hint" role="status">${esc(T('已放入 {name}。再放入同名的 .pt 权重就能用了。', { name: e.name }))}</div>`;
+const readyNote = e => `<div class="hint" role="status">${esc(e.known ? T('已放好 {name}，文件和原页面的一致。现在可以导入牌谱，或先看示例。', { name: e.name }) : T('已放好 {name}。本软件不认识这份权重，没法核对它是否完整，但可以用。', { name: e.name }))}</div>`;
+/** 一次放几份：先放 .json，.pt 才认得出来。返回最后一份的结果 */
+async function importAll(files) {
+  let last;
+  for (const f of [...files].sort((a, b) => SIDE.test(b.name) - SIDE.test(a.name))) last = await importWeights(f);
+  return last;
+}
+/** 权重拖进了牌谱框：问一下，点了才放进模型文件夹 */
+function wrongBox(files) {
+  const name = files.find(f => WEIGHTS.test(f.name)).name;
+  $('msg').innerHTML = `<div class="hint" role="status">${esc(T('{name} 是日麻 AI 的权重，不是牌谱。', { name }))} <button class="link" id="take-weights">${T('放进模型文件夹')}</button></div>`;
+  $('take-weights').onclick = async () => {
+    $('msg').innerHTML = `<div class="pending"><i></i>${T('正在复制并核对，通常只要几秒')}</div>`;
+    let html;
+    try {
+      const e = await importAll(files), x = await api('ais');
+      if ($('ai-line')) aiLine(x);
+      html = e.problem ? notice(T('已放入 {name}，但还不能用：{why}', { name: e.name, why: e.problem }))
+        : x.groups.some(g => g.selected.includes(e.id)) ? readyNote(e)
+        : `<div class="hint" role="status">${esc(T('已放好 {name}。要用它分析，先在设置里选上：', { name: e.name }))}<button class="link" id="to-ai">${T('打开“日麻 AI”设置')}</button></div>`;
+    } catch (e) { html = notice(e.message); }
+    if (!$('msg')) return;
+    $('msg').innerHTML = html;
+    if ($('to-ai')) $('to-ai').onclick = () => showSettings('ai');
+  };
 }
 /** 文件直接作为请求内容发给本机程序，不经过网络，也不整份读进内存 */
 async function importWeights(f) {
+  if (f.size > 8 * 1024 ** 3) throw Error(T('文件太大，不像是权重。'));
   let r;
   try { r = await fetch(`/api/ais/import?lang=${lang()}&name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }); } catch { throw Error(T('文件没有读完整，请再试一次。')); }
   const j = await r.json();
@@ -148,7 +178,13 @@ function sure(b, run) {
   };
 }
 
-const load = async f => inspect({ text: await f.text() });
+async function load(files) {
+  const f = files[0];
+  if (!f) return;
+  if (files.some(x => WEIGHTS.test(x.name))) return wrongBox(files.filter(x => WEIGHTS.test(x.name) || SIDE.test(x.name)));
+  if (f.size > 20 * 1024 ** 2) { $('msg').innerHTML = notice(T('文件太大，不像是一份牌谱。')); return; }
+  inspect({ text: await f.text() });
+}
 for (const n of ['dragover', 'drop']) addEventListener(n, e => e.preventDefault());   // 拖到框外也不要让窗口直接打开这个文件
 
 async function inspect(source) {
@@ -207,6 +243,7 @@ const placeOf = r => three() && r === 2 ? 3 : r;                               /
 const decsAt = (r, s) => S.decs.filter(h => h.round === r && h.step === s);
 const keyOf = h => `${h.round},${h.event}`;
 const posKey = (r, s) => r * 100000 + s;
+const agreement = o => o.total ? T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) }) : T('这份牌谱里没有轮到你选择的地方');
 const signedPts = v => v > 0 ? '+' + v : v < 0 ? '−' + -v : '±0';
 
 function review(o, at) {
@@ -242,13 +279,13 @@ function review(o, at) {
 // 较慢的 AI（如 Miai）的要素表在后台一手一手算，算好一手，界面就更新那一手
 const sigOf = d => !d?.factors ? '' : ['pending', 'gone', 'failed'].find(k => d.factors[k]) || (d.factors.by ? d.factors.by.map(x => x.state).join() : 'ready');
 const sigNow = x => x.ais[0] === 'none' ? '' : x.ais[0] !== 'ready' ? x.ais[0] : x.ais.length > 1 ? x.ais.join() : 'ready';
-function pollFactors() {
+function pollFactors(ms = 1500) {
   const id = S.analysis.id;
   clearTimeout(S.fpoll);
   S.fpoll = setTimeout(async () => {
     if (S.analysis?.id !== id) return;
     let st;
-    try { st = await api(`analyses/${id}/factors`); } catch { return; }
+    try { st = await api(`analyses/${id}/factors`); } catch { if (S.analysis?.id === id) pollFactors(5000); return; }     // 偶尔一次没连上，过一会儿再试
     if (S.analysis?.id !== id) return;
     let marks = false, reopen = false;
     for (const h of S.decs) {
@@ -268,7 +305,7 @@ function pollFactors() {
     if (marks) renderTimeline();
     if (reopen) render(); else showWorking();
     if (st.left > 0) pollFactors();
-  }, 1500);
+  }, ms);
 }
 const workingText = () => T('后台还在算要素表（剩 {n} 项）', { n: S.analysis.factors_left }) + (S.working ? T('：') + S.working : '');
 function showWorking() {
@@ -569,7 +606,13 @@ function fitButtons(bar, left, H) {
   return {
     auto, high, size: m => clamp(auto * m, .4, Math.max(auto, top)),
     at: c => down(Math.max(auto, top), z => high(z) <= c),                              // 给这么高，最大能画多大
-    apply(m) { const z = this.size(m); bar.style.maxWidth = left / z + 'px'; bar.style.zoom = z.toFixed(4); },
+    apply(m) {
+      const lines = () => new Set([...bar.children].map(g => g.offsetTop)).size;
+      let z = this.size(m);
+      const want = rows(z), put = () => { bar.style.maxWidth = left / z + 'px'; bar.style.zoom = z.toFixed(4); };
+      put();
+      for (let i = 0; i < 8 && lines() > want; i++) { z *= .99; put(); }                // 缩小以后文字会比按比例算的宽一两个像素，有时因此多换一行、被窗口底边切掉：再缩一点
+    },
   };
 }
 function sizeCards() {
@@ -709,7 +752,7 @@ function renderTimeline() {
   if (set.splitMark && multi()) types.split = ['split', T('AI 之间意见不一'), KINDS.split.test];
   if (!types[S.only]) S.only = null;
   const cls = h => [!h.same && 'diff', isMistake(h) && 'bad', types.hard && types.hard[2](h) && 'hard', types.split && h.split && 'split', S.only && !types[S.only][2](h) && 'dim'].filter(Boolean).join(' ');
-  el.innerHTML = `<div class="tl-head"><span>${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}</span>
+  el.innerHTML = `<div class="tl-head"><span>${agreement(o)}</span>
       <span class="tl-legend">${Object.entries(types).map(([k, [c, name, test]]) => `<button data-only="${k}" aria-pressed="${S.only === k}" title="${esc(T('点一下只突出这一类，再点一次取消'))}"><i class="tick ${c}"></i>${name} <span class="num">${S.decs.filter(test).length}</span></button>`).join('')}</span></div>
     <div class="tl-rows">${o.rounds.map((r, i) => {
       const res = roundResult(r);
@@ -760,7 +803,7 @@ function renderIdle(rd, step) {
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table></div>` : '';
   const east = o.east && set.east ? `<p class="hint">${eastBlind() ? three() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 2、东 3 局尤其明显。', { ai: esc(eastBlind()) }) : T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
   $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
-      <p class="lead">${T('{n} 次选择，{p}% 和 AI 一样', { n: o.total, p: Math.round(o.same / o.total * 100) })}${T('。')}${T('跳到下一处：')}</p>
+      <p class="lead">${agreement(o)}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
       <p class="note">${keyHint()} <button class="link quiet" id="to-keys">${T('改快捷键')}</button>${set.resize && innerWidth >= 900 ? ' ' + T('把鼠标移到各部分的边缘或角上可以拖动调整大小，双击边缘恢复。') : ''}</p></div>
     ${foot()}`;
@@ -975,7 +1018,9 @@ function factorCard(d) {
 
 // ---------- 检验理由（LLM） ----------
 const VERDICT = { 支持: ['理由成立', 'yes'], 部分支持: ['部分成立', 'yes'], 不支持: ['理由不成立', 'no'], 看不出来: ['看不出来#标签', ''] };
-const draft = {};                                                         // 每一手写到一半的话，切换时不丢
+const draft = {}, askErrors = {};                                         // 每一手写到一半的话、上次提问失败的原因，切换时不丢
+const askKey = d => `${S.analysis.id},${keyOf(d)}`;                       // 要带上是哪份牌谱：不同牌谱的局和事件号会一样
+const jobHere = () => S.job && S.job.analysis === S.analysis?.id ? S.job : null;       // 正在回答的是眼前这份牌谱的问题
 
 function answerHtml(x) {
   const note = t => t.error ? esc(t.error) : t.relation === '符合' ? T('符合你的理由') : t.relation === '相反' ? T('和你的理由相反') : !t.relation && t.clear ? T('变化明显') : T('影响不明显');
@@ -994,13 +1039,13 @@ function answerHtml(x) {
 function askCard(d) {
   if (d.after_reach) return '';
   if (factorsOf(d)?.pending || (cmpOf(d) && !cmpOf(d).f && !cmpOf(d).error)) return `<div class="card" data-card="ask"><h3>${T('检验你的理由')}</h3><p class="note">${T('这一手的要素表还在计算，算完再提问。')}</p></div>`;
-  const here = S.job && isOpen(S.job.round, S.job.event), hint = d.actual === d.best ? T('写下理由，或者问“如果……会怎样”') : T('你当时为什么{say}？写下理由，或者问“如果……会怎样”', { say: say(d.actual) });
+  const job = jobHere(), here = job && isOpen(job.round, job.event), hint = d.actual === d.best ? T('写下理由，或者问“如果……会怎样”') : T('你当时为什么{say}？写下理由，或者问“如果……会怎样”', { say: say(d.actual) });
   const body = !S.llm ? '' : !S.llm.ready
     ? `<p class="lead">${T('写一句当时为什么这么打，看看这个理由在这一手里值多少。要先填自己的 LLM 接口。')}</p><button class="ghost outlined" id="to-settings">${T('设置 LLM 接口')}</button>`
-    : `<form id="ask"><textarea name="text" rows="2" maxlength="500" aria-label="${T('你的理由或问题')}" placeholder="${esc(hint)}">${esc(draft[`${d.round},${d.event}`] || '')}</textarea>
+    : `<form id="ask"><textarea name="text" rows="2" maxlength="500" aria-label="${T('你的理由或问题')}" placeholder="${esc(hint)}">${esc(draft[askKey(d)] || '')}</textarea>
         <div class="edit-row"><button class="primary" ${S.job ? 'disabled' : ''}>${T('检验')}</button><button type="button" class="ghost" id="just-explain" ${S.job ? 'disabled' : ''}>${T('直接讲解这一手')}</button>
-        <span class="quiet">${S.job && !here ? T('另一手的问题还在回答') : ''}</span></div></form>
-      ${here ? `<div class="working" role="status"><i></i><span id="stage">${esc(S.job.stage)}</span><button class="link quiet" id="watch">${T('看它在想什么')}</button><button class="link quiet" id="stop">${T('停止')}</button></div>` : ''}<div id="ask-error"></div>`;
+        <span class="quiet" id="ask-busy">${S.job && !here ? T('另一手的问题还在回答') : ''}</span></div></form>
+      ${here ? `<div class="working" role="status"><i></i><span id="stage">${esc(S.job.stage)}</span><button class="link quiet" id="watch">${T('看它在想什么')}</button><button class="link quiet" id="stop">${T('停止')}</button></div>` : ''}<div id="ask-error">${askErrors[askKey(d)] ? notice(askErrors[askKey(d)]) : ''}</div>`;
   const only = multi() && S.llm?.ready ? `<p class="note">${T('LLM 只用主 AI（{ai}）的数值检验和讲解。', { ai: esc(AIS()[0].name) })}</p>` : '';
   const mine = cmpOf(d)?.f && S.llm?.ready ? `<p class="note">${T('提问和讲解会按你自选的两边来：{a} 和 {b}。', { a: esc(sayIn(d, cmpOf(d).b)), b: esc(sayIn(d, cmpOf(d).a)) })}</p>` : '';
   return `<div class="card" data-card="ask"><h3>${T('检验你的理由')}</h3>${body}${mine}${only}${[...d.answers].reverse().map(answerHtml).join('')}</div>`;
@@ -1013,34 +1058,36 @@ function bindAsk(d) {
   const form = $('ask');
   if (!form) return;
   const box = form.elements.text;
-  box.oninput = () => { draft[`${d.round},${d.event}`] = box.value; };
+  box.oninput = () => { draft[askKey(d)] = box.value; };
   box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
   form.onsubmit = e => { e.preventDefault(); if (!S.job) ask(d, 'ask', box.value); };
-  $('just-explain').onclick = () => ask(d, 'explain', '');
+  $('just-explain').onclick = () => { if (!S.job) ask(d, 'explain', ''); };
 }
 
 async function ask(d, mode, text) {
-  const id = S.analysis.id, fail = m => { if (isOpen(d.round, d.event) && $('ask-error')) $('ask-error').innerHTML = notice(m); };
+  const id = S.analysis.id, key = askKey(d), here = () => S.analysis?.id === id && isOpen(d.round, d.event);
+  delete askErrors[key];
   let j;
   try {
-    j = S.job = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, given: !!set.premise, noise_clear: !!set.noiseClear, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
-    renderDetail();
+    j = await api(`analyses/${id}/ask`, { round: d.round, event: d.event, text, mode, given: !!set.premise, noise_clear: !!set.noiseClear, ...(cmpOf(d)?.f ? { a: cmpOf(d).a, b: cmpOf(d).b } : {}) });
+    S.job = { ...j, analysis: id };
+    if (here()) renderDetail();
     while (j.state === 'running') {
       await wait(500);
       j = await api('jobs/' + j.id);
-      if (S.job) S.job = j;
-      if ($('stage') && isOpen(j.round, j.event)) $('stage').textContent = j.stage;
+      S.job = { ...j, analysis: id };
+      if ($('stage') && here()) $('stage').textContent = j.stage;
     }
-  } catch (e) { S.job = null; if (S.hand?.d && S.analysis?.id === id) renderDetail(); return fail(e.message); }
+  } catch (e) { j = { state: 'error', error: e.message }; }
   S.job = null;
-  if (S.analysis?.id !== id) return;
   if (j.state === 'done') {
-    if (mode === 'ask') delete draft[`${d.round},${d.event}`];
-    const x = S.details[keyOf(d)];
+    if (mode === 'ask') delete draft[key];
+    const x = S.analysis?.id === id && S.details[keyOf(d)];
     if (x) x.stale = true;                                               // 等的时候可能去看别的手了，翻回来时要重新取，才有这次的回答
-  }
-  if (isOpen(d.round, d.event)) render(); else if (S.hand?.d) renderDetail();
-  if (j.state !== 'done') fail(j.error);
+  } else askErrors[key] = j.error || T('出错了');
+  if (here()) { if (j.state === 'done') render(); else renderDetail(); return; }
+  const form = $('ask');                                                 // 已经在看别的手或别的牌谱：只把按钮放开，不重画，免得打断正在输入的字
+  if (form) { form.querySelectorAll('button').forEach(b => b.disabled = false); $('ask-busy').textContent = ''; }
 }
 
 // ---------- 手动改条件重跑（高级，默认关闭） ----------
@@ -1091,8 +1138,8 @@ async function showTrace() {
     <p style="margin:6px 0 12px"><a href="/api/analyses/${id}/trace/export?lang=${lang()}" download>${T('导出为文件')}</a></p><div id="steps"></div>`, true);
   try {
     await draw();
-    if (S.job) $('steps').lastElementChild?.scrollIntoView();
-    while (S.job && S.analysis?.id === id && $('steps') && !$('drawer').hidden) { await wait(1000); await draw(); }
+    if (jobHere()) $('steps').lastElementChild?.scrollIntoView();
+    while (jobHere() && S.analysis?.id === id && $('steps') && !$('drawer').hidden) { await wait(1000); await draw(); }
   } catch (e) { if ($('steps')) $('steps').insertAdjacentHTML('beforeend', notice(e.message)); }
 }
 
@@ -1488,7 +1535,8 @@ async function relabel() {
   const id = S.analysis?.id, d = S.hand?.d;
   if (!id) return;
   S.details = d ? { [keyOf(d)]: Object.assign(d, { stale: true }) } : {};
-  for (const c of Object.values(S.cmp)) delete c.error;
+  for (const c of Object.values(S.cmp)) c.error = c.f = undefined;          // 自选两边的要素表里有 AI 的名字，也要重新取（算好的不用再算）
+  for (const k of Object.keys(askErrors)) delete askErrors[k];
   try {
     const o = await api('analyses/' + id);
     if (S.analysis?.id !== id) return;

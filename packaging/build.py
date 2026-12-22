@@ -36,8 +36,8 @@ from app import __version__ as VERSION  # noqa: E402
 FILES = {
     'python-3.13.17-embed-amd64.zip': ('https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip',
                                        '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'),
-    'node.exe': ('https://nodejs.org/dist/v26.7.0/win-x64/node.exe', 'e921fe5307e29bf6fd00000dd594356affd3a7b044e52720c7f10decbdc305b9'),
-    'node-LICENSE': ('https://raw.githubusercontent.com/nodejs/node/v26.7.0/LICENSE', '5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace'),
+    'node.exe': ('https://nodejs.org/dist/v26.15.1/win-x64/node.exe', 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'),
+    'node-LICENSE': ('https://raw.githubusercontent.com/nodejs/node/v26.15.1/LICENSE', '1566d3e45ef9276ddbf693d9eb7e4fa60d25261c13f9feebb800158294d88cc8'),
     'innosetup-7.1.1-x64.exe': ('https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe',
                                 '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'),
 }

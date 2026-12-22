@@ -7,7 +7,7 @@ const fs = require('fs'),
   { load } = require('./lib/majsoul'),
   { toMjai } = require('./lib/mjai'),
   X = require('./lib/edits'),
-  { buildCombos } = require('./lib/common'),
+  { buildCombos, guard } = require('./lib/common'),
   { render } = require('./lib/render'),
   { table } = require('./lib/table'),
   { replay } = require('./lib/replay'),
@@ -17,14 +17,14 @@ const rd = f => JSON.parse(fs.readFileSync(f, 'utf8')),
   wr = (f, x) => fs.writeFileSync(f, JSON.stringify(x));
 const sanma = f => (s => s[0] == '{' && JSON.parse(s).format == S.FORMAT)(fs.readFileSync(f, 'utf8').trim());
 const MJ = ['m', 'p', 's'].flatMap(s => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => n + s)).concat([...'ESWNPFC']);
-if (cmd == 'prep' && sanma(a)) wr(c, { record: require('path').resolve(a), seat: +b, players: 3, rounds: S.load(a).rounds.map(r => S.prep(r, +b)) });
+if (cmd == 'prep' && sanma(a)) wr(c, { record: require('path').resolve(a), seat: +b, players: 3, rounds: S.load(a).rounds.map((r, i) => guard(i, () => S.prep(r, +b))) });
 else if (cmd == 'prep') {
   const G = load(a),
     seat = +b;
   wr(c, {
     record: require('path').resolve(a),
     seat,
-    rounds: G.rounds.map(r => {
+    rounds: G.rounds.map((r, at) => guard(at, () => {
       const l = (seat - r.J + 4) % 4;
       for (let k = 0; k < 4; k++) {
         const w = C.ok(C.view(r.ev, k, r.ev.length - 1), k);
@@ -60,13 +60,13 @@ else if (cmd == 'prep') {
         info[n - 1] = { i, tiles: T, riichi: C.riichiSeats(w, l).length, text: render(w, l) };
       });
       return { name: r.name, l, id: j.id, ev: j.ev, map, info, result: r.res };
-    }),
+    })),
   });
 } else if (cmd == 'replay') {
   const P = rd(a);
   wr(
     b,
-    P.players == 3 ? S.load(P.record).rounds.map(r => S.replay(r, P.seat)) : load(P.record).rounds.map((r, q) => replay(r, P.rounds[q].l)),
+    P.players == 3 ? S.load(P.record).rounds.map((r, q) => guard(q, () => S.replay(r, P.seat), true)) : load(P.record).rounds.map((r, q) => guard(q, () => replay(r, P.rounds[q].l), true)),
   );
 } else {
   const P = rd(a),

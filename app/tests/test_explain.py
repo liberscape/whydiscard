@@ -480,6 +480,41 @@ class 结论检查(unittest.TestCase):
             t.join(3)
             self.assertEqual(end, ['停了'])
 
+    def test_思考很长时不越来越慢(self):
+        """每来几个字就把全文重新整理一遍，几万字的思考会占满一个 CPU。改成隔一会儿更新一次，内容和字数估算不变"""
+        parts = [('想' if i % 3 else 'ab ') for i in range(30000)]
+
+        class _Long:
+            headers = type('H', (), {'get_content_type': lambda s: 'text/event-stream'})()
+
+            def __init__(self, broken=False):
+                self.broken = broken
+
+            def __iter__(self):
+                for x in parts:
+                    yield ('data: ' + json.dumps({'choices': [{'delta': {'reasoning_content': x}}]}) + '\n').encode()
+                if self.broken:
+                    raise ConnectionResetError
+                yield b'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n'
+
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        cfg, ask, whole = {'base_url': 'http://127.0.0.1/v1', 'model': 'm', 'key': '', 'extra': {}}, [{'role': 'user', 'content': 'hi'}], ''.join(parts)
+        shown, t = [], time.perf_counter()
+        with mock.patch.object(llm, '_open', return_value=_Long()):
+            r = llm.chat(cfg, ask, 10**6, lambda text, thinking: shown.append((text, thinking)))
+        self.assertLessEqual(len(shown), (time.perf_counter() - t) / llm.SHOW_EVERY + 3)
+        self.assertEqual((r['text'], r['thinking'], shown[-1]), ('OK', whole, ('OK', whole)))
+        self.assertEqual(r['tokens'], llm.estimate('hi') + llm.estimate(whole + 'OK'))
+        shown.clear()
+        with mock.patch.object(llm, '_open', return_value=_Long(True)), self.assertRaises(llm.LLMError):
+            llm.chat(cfg, ask, 10**6, lambda text, thinking: shown.append(thinking))
+        self.assertEqual(shown[-1], whole)                                       # 中途断开，收到的也都留在过程记录里
+        with mock.patch.object(llm, '_open', return_value=_Long()):
+            r = llm.chat(cfg, ask, 5000)
+        self.assertEqual(r['finish'], 'budget')
+        self.assertLessEqual(abs(r['tokens'] - 5000), 3)
+
     def test_空SSE心跳不中断(self):
         class _FakeResp:
             headers = type('H', (), {'get_content_type': lambda s: 'text/event-stream'})()
