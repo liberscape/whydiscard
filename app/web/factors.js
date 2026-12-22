@@ -5,7 +5,7 @@ import { esc, signed, fmtNum, effectiveClear } from './util.js';
 
 const WHAT = {
   点数状况: three => three ? T('三家点数如果相同') : T('四家点数如果相同'),
-  接近终局: (three, west) => west ? T('如果现在是南 1 局') : T('如果还在本场风的第 1 局'),
+  接近终局: (three, extra) => extra === 'E' ? T('如果现在是东 1 局') : extra ? T('如果现在是南 1 局') : T('如果还在本场风的第 1 局'),
   自己是亲家: () => T('亲家如果是别人'),
   立直家是亲家: () => T('立直的那家如果不是亲家'),
   副露家是亲家: () => T('副露三组以上的那家如果不是亲家'),
@@ -14,12 +14,12 @@ const WHAT = {
   立直家拔的北: () => T('立直的那家如果没有拔北'),
 };
 
-/** turn：[现在第几巡, 当作第几巡]，有“巡目”这一项时才有。west：西入以后，每一局都可能是最后一局，所以是和南 1 局比 */
-export const whatOf = (name, three, turn, west) => WHAT[name] ? WHAT[name](three, west)
+/** turn：[现在第几巡, 当作第几巡]，有“巡目”这一项时才有。extra：西入以后，每一局都可能是最后一局，所以是和南 1 局比（'S'）；东风战南入以后同理，和东 1 局比（'E'） */
+export const whatOf = (name, three, turn, extra) => WHAT[name] ? WHAT[name](three, extra)
   : name === '巡目' && turn ? T('如果现在不是第 {a} 巡，而是第 {b} 巡（手牌、进张和每张牌的安全程度都不变）', { a: turn[0], b: turn[1] })
   : /立直$/.test(name) ? T('{who}如果没有立直', { who: T(name.slice(0, 2)) })
   : /副露$/.test(name) ? T('{who}如果没有鸣过牌（打出的牌不变）', { who: T(name.slice(0, 2)) }) : T('去掉这一项');
-const isWest = d => /^[西北]/.test(d.name || '');
+const extraOf = d => d.short ? /^[南西北]/.test(d.name || '') && 'E' : /^[西北]/.test(d.name || '') && 'S';
 export const noiseTipOf = (n, three) => three
   ? T('原局面下两边的评分差。同一局面换成等价的牌重跑（比如 1 万和 9 万对调），数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) })
   : T('原局面下两边的评分差。同一局面换花色重跑，数值约有 ±{n} 的波动（黑线）。', { n: n.toFixed(2) });
@@ -101,7 +101,7 @@ export function factorOne(d, f, ctx) {
   const thr = fmtNum(f.clear);
   const row = (name, v, tip, cls = '', noise = 0) => `<div class="bar-row ${cls}" tabindex="0" data-tip="${esc(tip)}"><span class="name">${esc(name)}</span>
     <span class="plot" style="--band-w:${w(f.clear)}%"><i class="bar ${v < 0 ? 'neg' : ''}" style="width:${w(v)}%"></i>${noise ? `<i class="err" style="left:${50 + (v - noise) / scale * 50}%;width:${w(noise * 2)}%"></i>` : ''}</span><span class="val">${signed(v)}</span></div>`;
-  const tipOf = x => T('{what}，其余不变：合计从 {a} 变成 {b}。图上的 {v} 是把各种组合都试过后的平均影响。', { what: whatOf(x.name, ctx.three, f.turn, isWest(d)), a: signed(f.total), b: signed(f.total - x.single), v: signed(x.value) }) + (x.clear ? '' : T('小于 {n}，影响不明显。', { n: thr }));
+  const tipOf = x => T('{what}，其余不变：合计从 {a} 变成 {b}。图上的 {v} 是把各种组合都试过后的平均影响。', { what: whatOf(x.name, ctx.three, f.turn, extraOf(d)), a: signed(f.total), b: signed(f.total - x.single), v: signed(x.value) }) + (x.clear ? '' : T('小于 {n}，影响不明显。', { n: thr }));
   const top = f.items.filter(x => x.clear).map(x => esc(T(x.name)));
   const lead = Math.abs(f.total) < f.clear ? T('两边很接近。') : T('合起来偏向<b>{side}</b>。', { side: f.total > 0 ? A : B });
   const why = top.length > 1 ? T('影响最大的是<b>{x}</b>，其次是{y}。', { x: top[0], y: top[1] }) : top.length && f.items.length > 1 ? T('影响最大的是<b>{x}</b>，其余的影响都不明显。', { x: top[0] }) : top.length ? T('影响最大的是<b>{x}</b>。', { x: top[0] }) : f.items.length ? T('拆出来的要素影响都不明显。') : NOTHING();
@@ -117,7 +117,7 @@ export function factorOne(d, f, ctx) {
 export function factorMulti(d, f, ctx) {
   const by = f.by, share = ctx.set.share !== false && f.items.length > 0, ok = by.map(x => x.state === 'ready');
   const [A, B] = sideNames(d, f, ctx.sayIn);
-  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), whatOf(x.name, ctx.three, f.turn, isWest(d))])];
+  const rows = [['', rowName(f), baseTip(f)], ...f.items.map(x => [x.name, T(x.name), whatOf(x.name, ctx.three, f.turn, extraOf(d))])];
   const raw = (x, key) => key ? x.items[key] ?? 0 : x.base, has = (k, key) => ok[k] && (!key || by[k].items[key] != null);       // 个别 AI 可能少拆一项，显示成 —
   const thrOf = x => effectiveClear(0.5, x.noise, ctx.set.noiseClear), rule = ctx.set.noiseClear ? T('小于 0.5，或小于它自己花色波动的 2 倍') : T('小于 0.5');
   const sum = x => Math.abs(x.base) + Object.values(x.items).reduce((s, v) => s + Math.abs(v), 0) || 1;

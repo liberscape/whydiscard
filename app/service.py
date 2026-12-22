@@ -39,6 +39,7 @@ WEIGHTS_FILE, WEIGHTS_MB = 'mortal_298k.pth', 125
 WEIGHTS_3P = models.HAKUGIN_URL, 'hakugin-v8-boost1b-best.pth', 95
 MISTAKE_BEST, MISTAKE_ACTUAL = .5, .1      # 明显失误：AI 首选 >50% 且玩家那张 <10%
 CLEAR = .5                                 # 影响小于它的要素一律算“不明显”
+OPTS = 'flow', 'threat', 'since6', 'since7', 'east'      # 一份分析用哪种拆法，见 Analysis
 COLD = .01                                 # 倾向低于它的选择算冷门：实测换花色重跑的波动约是常见选择的 1.6 倍，界面要提醒
 TILE_ACTIONS = 37                          # 动作 0-36 是切牌
 
@@ -215,14 +216,15 @@ class Analysis:
     def __init__(self, text, seat, ais=None, remember=False, saved=None, flow=True, threat=True):
         """ais：要用的 AI（models 的条目），第一个是主 AI；不给就按设置。
         flow：把“某家副露”和“巡目”也拆开。threat：没有人立直时，有一家副露三组以上的也算攻防难局。
-        since6：0.6.0 起才有的拆法。这三个回看时都用当时的（以前存的没有，算作关着）
+        since6、since7：0.6.0、0.7.0 起才有的拆法。east：主 AI 知道这是东风战，东场也拆“接近终局”。
+        这几个回看时都用当时的（以前存的没有，算作关着）
         remember：存进牌谱记录。saved：history.load() 读回来的内容，有它就不重新评估"""
         self.players = parse_record(text)['players']
         if isinstance(seat, bool) or seat not in range(self.players):
             raise UserError(T('请选择自己是哪一家。'))
         self.id, self.seat, self.trace, self.answers = uuid.uuid4().hex[:12], seat, [], {}
         self.made, self.remember = time.time(), remember or saved is not None
-        self.opts = {k: bool((saved.get('opts') or {}).get(k)) for k in ('flow', 'threat', 'since6')} if saved is not None else {'flow': bool(flow), 'threat': bool(threat), 'since6': True}
+        self.opts = {k: bool((saved.get('opts') or {}).get(k)) for k in OPTS} if saved is not None else {**dict.fromkeys(OPTS, True), 'flow': bool(flow), 'threat': bool(threat), 'east': False}
         self._saving, self._saved_at = threading.Lock(), 0.
         self._measuring = threading.Lock()
         self._dir = tempfile.TemporaryDirectory(prefix=f'nazekiru-{os.getpid()}-', ignore_cleanup_errors=True)
@@ -261,6 +263,7 @@ class Analysis:
                 self.names = [models.label(e) for e in self.ais]
                 bot = models.bot(self.players)
                 self.ais = [{**e, 'bot': bot, 'east': self.east} if e['kind'] == 'miai' else e for e in self.ais]     # 回看时要用同样的设定
+                self.opts['east'] = bool(self.ais[0].get('east'))
                 try:
                     self.engines = [models.engine(e) for e in self.ais]
                 except (weights.WeightError, weights.EngineError) as e:
@@ -731,7 +734,7 @@ class Analysis:
             'round': round_, 'event': event, 'name': self.P['rounds'][round_]['name'], 'turn': self.turn(round_, event), 'table': table, 'players': self.players,
             'actual': self._act(d['actual']), 'best': self._act(d['best']), 'gap': d['gap'],
             'p_actual': d['p_actual'], 'p_best': d['p_best'], 'mistake': self.is_mistake(d),
-            'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'threat': opened, 'east': self.east and not self.ais[0].get('east'),
+            'after_reach': self._after_reach(round_, event), 'riichi': riichi, 'threat': opened, 'east': self.east and not self.ais[0].get('east'), 'short': self.opts['east'],
             'candidates': candidates, 'factors': self._factor_table(key),
             'answers': list(self.answers.get(key, [])),
             **({'ais': [{'name': n, 'best': None if v is None else self._act(v['best']), 'p_actual': None if v is None else v['p_actual'],
@@ -833,9 +836,7 @@ class Analysis:
     # ---------- 改条件重跑 ----------
     def whatif(self, round_, event, a, b, cases, by_llm=False):
         """cases: [{name, edits}]，edits 的写法见 prototype/lib/edits.js"""
-        d = self._decision(round_, event)
-        if self._after_reach(round_, event):
-            raise UserError(T('“立直时切哪张”这一步暂不支持改条件重跑。'))
+        d, reach = self._decision(round_, event), self._after_reach(round_, event)       # “立直时切哪张”：在宣言之前改，再接上宣言
         for side in (a, b):
             if not isinstance(side, list) or not side or any(x not in d['q'] for x in side):
                 raise UserError(T('要比较的两边必须是这一手能做的选择。'))
@@ -848,7 +849,7 @@ class Analysis:
         with _lock, self.step(T('改条件重跑（LLM 设计）') if by_llm else T('改条件重跑（手动）'), 局面=T('{round} 事件{n}', round=T(self.P['rounds'][round_]['name']), n=event),
                                AI=self.names[0], 比较={'正': a, '负': b}, 改动=_shown(cases)) as s:
             with _node_errors():
-                result = run.whatif(self.prep, {'round': round_, 'event': event, 'a': a, 'b': b, 'cases': cases}, self.tmp, main,
+                result = run.whatif(self.prep, {**self.opts, 'round': round_, 'event': event - reach, 'reach': reach, 'a': a, 'b': b, 'cases': cases}, self.tmp, main,
                                     context=lambda j: gamectx.for_case(self.P, round_, j))
                 for c, given in zip(result['cases'], cases):
                     c['name'] = given.get('name')             # 经过 Node 会变成普通文字，换回能翻译的

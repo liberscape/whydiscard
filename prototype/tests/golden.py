@@ -6,7 +6,7 @@ import os, sys, tempfile
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, H)
-from run import analyze, given, shapley, strip, whatif
+from run import analyze, factor_table, given, scores, shapley, strip, whatif
 
 OWN = os.path.join(os.path.dirname(H), 'private', 'sample', 'golden_private.py')
 bad = 0
@@ -46,20 +46,24 @@ with tempfile.TemporaryDirectory() as t:  # 2026-12-19 定的基准
     }.items():
         ck(f'示例 {k} 合计', T[k]['total'], v)
     # 2026-12-22 起，去掉宝牌时只换让自己有宝牌的那张指示牌。这一手只有赤5、没有别的宝牌，以前会白白换掉一张不相干的，数值跟着偏了
-    for k, v in {'下家立直': -4.925, '对面立直': -5.208, '点数状况': 1.082, '接近终局': 0.138, '手里的宝牌': 0.753}.items():
+    # 同日又改：点数拉平以后，各种名次轮着用（以前同分时的名次只看座位）。牵涉点数状况的几项因此各差 0.01～0.15
+    for k, v in {'下家立直': -4.975, '对面立直': -5.208, '点数状况': 1.097, '接近终局': 0.121, '手里的宝牌': 0.753}.items():
         ck('示例 (6, 67) ' + k, T[6, 67]['shapley'][k], v)
     q = T[7, 20]  # 立直当作前提：点数的影响比放在一起比时大，把守变成攻
     g = given(q['combos'], q['F'])
-    for k, got, v in (('含立直的局面', g['base'], -1.709), ('点数状况', g['shapley']['点数状况'], 3.298), ('没有立直', g['without'], 7.483), ('放在一起比的点数状况', q['shapley']['点数状况'], 1.659)):
+    for k, got, v in (('含立直的局面', g['base'], -1.679), ('点数状况', g['shapley']['点数状况'], 3.428), ('没有立直', g['without'], 7.482), ('放在一起比的点数状况', q['shapley']['点数状况'], 1.731)):
         ck('示例 (7, 20) 立直前提 ' + k, got, v)
     # 2026-12-22 拆出“某家副露”和“巡目”：合计不变；不拆时的各种局面就是拆开时的前一段，一个字都不差
-    for k, turn, want in ((3, 74), [9, 6], {'对面副露': -1.479, '手里的宝牌': 2.127, '巡目': -0.16}), ((7, 86), [11, 6], {'巡目': 2.06, '下家立直': 0.87}):
+    for k, turn, want in ((3, 74), [9, 6], {'对面副露': -1.455, '手里的宝牌': 2.107, '巡目': -0.132}), ((7, 86), [11, 6], {'巡目': 2.069, '下家立直': 0.888}):
         ck(f'示例 {k} 比的是哪两巡', T[k]['turn'], turn)
         for n, v in want.items():
             ck(f'示例 {k} {n}', T[k]['shapley'][n], v)
     pos = [{k: q[k] for k in ('round', 'event')} for q in F]
     new, old = strip(f, pos, t), strip(f, [{**p, 'flow': False} for p in pos], t)
     ck('不拆副露和巡目时和以前一样', [q['F'] == p['F'][: len(q['F'])] and q['all'] == p['all'][: len(q['all'])] and not any(x == '巡目' or x.endswith('副露') for x in q['F']) for q, p in zip(old, new)], [True] * len(pos))
+    q7 = strip(f, [{'round': 7, 'event': 20, 'since7': False}], t)[0]  # 以前存下来的记录回看时用当时的拆法，数值要和当时一样
+    old7 = given(factor_table({**q7, 'a': q['a'], 'b': q['b']}, scores(q7['all']))['combos'], q7['F'])
+    ck('示例 (7, 20) 以前的拆法 点数状况', old7['shapley']['点数状况'], 3.298)
 if os.path.exists(OWN):
     import runpy
 

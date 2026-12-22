@@ -1,6 +1,7 @@
 'use strict';
 // 三人麻将的牌谱走 lib/sanma.js，输出的写法相同（prep 多一个 players: 3），后面的步骤不用分两套
-// strip、table 的每一手可以带 flow、threat、since6: false，少拆几项，见 lib/edits.js 的 factors
+// strip、table、whatif 的每一手可以带 flow、threat、since6、since7: false，用以前的拆法；east: true 是主 AI 知道这是东风战。见 lib/edits.js 的 factors
+// whatif 带 reach: true 时，这一手是宣布立直之后选切哪张：在宣言之前改，再接上宣言
 // 命令：prep <牌谱> <座位> <输出>  |  replay <prep> <输出>  |  strip <prep> <positions> <输出>  |  whatif <prep> <请求> <输出>  |  table <prep> <positions> <输出>  |  safe <prep> <positions> <输出>
 const fs = require('fs'),
   C = require('./lib/core'),
@@ -8,7 +9,7 @@ const fs = require('fs'),
   { load } = require('./lib/majsoul'),
   { toMjai } = require('./lib/mjai'),
   X = require('./lib/edits'),
-  { buildCombos, illegal, guard } = require('./lib/common'),
+  { buildCombos, declare, illegal, guard } = require('./lib/common'),
   { render } = require('./lib/render'),
   { table } = require('./lib/table'),
   { replay } = require('./lib/replay'),
@@ -103,12 +104,13 @@ else if (cmd == 'prep') {
       req.map(q => E.safer(...at(q), q.tile, q.keep)),
     );
   else if (cmd == 'whatif') {
-    const [v, l] = at(req);
+    const [v, l] = at(req),
+      go = j => (req.reach ? declare(j, M) : j);
     wr(c, {
-      base: three ? S.wrap(v, l) : toMjai(v, l),
+      base: go(three ? S.wrap(v, l) : toMjai(v, l)),
       cases: req.cases.map(x => {
         try {
-          return { ...x, j: E.apply(v, l, x.edits) };
+          return { ...x, j: go(E.apply(v, l, x.edits, req)) };
         } catch (e) {
           return { ...x, error: e.message };
         }

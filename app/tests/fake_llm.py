@@ -51,6 +51,19 @@ class FakeLLM:
             h.send_header('Content-Length', str(len(data)))
             h.end_headers()
             return h.wfile.write(data)
+        if r.get('cut'):                       # 发到一半正常断开：分块传输没有写结束，对方读到的是 IncompleteRead
+            h.protocol_version = 'HTTP/1.1'
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Transfer-Encoding', 'chunked')
+            h.end_headers()
+            data = b'data: ' + json.dumps({'choices': [{'delta': {'content': r['text']}}]}, ensure_ascii=False).encode() + b'\n\n'
+            h.wfile.write(b'%x\r\n%s\r\n' % (len(data), data) + b'400\r\ndata: {')
+            h.close_connection = True
+            return None
+        if r.get('garbage'):                   # 回的不是 HTTP
+            h.wfile.write(b'hello\r\n\r\n')
+            return None
         h.send_response(200)
         h.send_header('Content-Type', 'text/event-stream')
         h.end_headers()

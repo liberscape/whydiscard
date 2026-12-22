@@ -78,7 +78,7 @@ export const OPS = {
 
 export function renderManualCard(box, d, ctx) {
   const edits = [], acts = ctx.choices(d).map(c => c.act);
-  if (d.after_reach || acts.length < 2) {
+  if (acts.length < 2) {
     box.innerHTML = `<h3>${T('改条件重跑')}</h3><p class="note">${T('这一手不支持。')}</p>`;
     return;
   }

@@ -3,6 +3,7 @@
 设置存在本机用户目录的 .nazekiru/llm.json，不进项目；key 用 Windows 账号加密后再存（见 local.seal），不写进过程记录。
 别的系统没有对应的办法，key 是明文，文件只有自己能读。
 """
+import http.client
 import ipaddress
 import json
 import os
@@ -69,15 +70,19 @@ def public():
             'default_prompt': prompts.DEFAULT[i18n.lang()], 'file': str(settings_file()), 'ranges': {k: v[:2] for k, v in LIMITS.items()}}
 
 
+_TAILSCALE = ipaddress.ip_network('100.64.0.0/10')         # Tailscale 之类把自己的几台电脑连起来用的地址，路上是加密的
+
+
 def _is_local(url):
     """本机或局域网地址：允许 http，也允许不填 key"""
     host = urlsplit(url).hostname or ''
-    if host == 'localhost' or host.endswith('.local'):
+    if host.endswith(('.local', '.lan')):
         return True
     try:
-        return ipaddress.ip_address(host).is_private
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        return False
+        return bool(host) and '.' not in host          # localhost，或 http://nas:11434 这样的局域网电脑名：不带点的名字出不了局域网
+    return ip.is_private or ip in _TAILSCALE
 
 
 def save(q):
@@ -166,6 +171,14 @@ def _detail(body):
     return str(text).strip()[:300]
 
 
+def _body(e):
+    """出错时服务商给的说明。连它也没收完整就当没有，不能盖过真正的错误"""
+    try:
+        return e.read(4000).decode('utf-8', 'replace')
+    except (OSError, http.client.HTTPException):
+        return ''
+
+
 def _open(cfg, body):
     url = cfg['base_url']
     if not url.endswith('/chat/completions'):
@@ -225,7 +238,7 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
         try:
             r = _open(cfg, body)
         except urllib.error.HTTPError as e:
-            text = e.read(4000).decode('utf-8', 'replace')
+            text = _body(e)
             if e.code not in (400, 422) or 'stream_options' not in text:
                 raise LLMError(_explain(e.code, redact(_detail(text)))) from None
             del body['stream_options']     # 有的服务商不认识这个参数
@@ -274,7 +287,7 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
             if on_open:
                 on_open(None)
     except urllib.error.HTTPError as e:
-        raise LLMError(_explain(e.code, redact(_detail(e.read(4000).decode('utf-8', 'replace'))))) from None
+        raise LLMError(_explain(e.code, redact(_detail(_body(e))))) from None
     except (TimeoutError, socket.timeout):
         if cancelled():
             raise Cancelled(T('使用者停止了这次提问')) from None
@@ -285,7 +298,7 @@ def chat(cfg, messages, budget, progress=lambda text, thinking: None, cancelled=
         if isinstance(e.reason, (TimeoutError, socket.timeout)):
             raise LLMError(T('连接超时，请检查网络或代理。')) from None
         raise LLMError(T('连不上 {host}，请检查网络、代理或接口地址。', host=urlsplit(cfg['base_url']).netloc)) from None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:     # HTTPException：发到一半就断开（IncompleteRead）、回的不是 HTTP（BadStatusLine），它不属于 OSError
         if cancelled():
             raise Cancelled(T('使用者停止了这次提问')) from None
         raise LLMError(T('服务商的回应中断或格式不对（{e}）。请检查接口地址，或稍后再试。', e=type(e).__name__)) from None

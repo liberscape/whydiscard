@@ -8,6 +8,7 @@
 转出来的 JSON 比雀魂的多两项：site 是 'tenhou'（没有双倍役满），不许食断时有 kuitan: false。只影响算役和番，见 prototype/lib/score.js 的 ruleOf。
 """
 import gzip
+import http.client
 import json
 import re
 import urllib.error
@@ -71,6 +72,8 @@ def fetch(link):
     try:
         with net.opener().open(req, timeout=TIMEOUT) as r:
             b = r.read(MAX_LOG + 1)
+            if len(b) <= MAX_LOG and getattr(r, 'length', None):          # 说好的长度没收完：read(n) 不会自己报错
+                raise http.client.IncompleteRead(b)
         if b[:2] == b'\x1f\x8b':
             b = gzip.decompress(b)
     except urllib.error.HTTPError as e:
@@ -78,7 +81,7 @@ def fetch(link):
         raise TenhouError(T('天凤没有给出这份牌谱（HTTP {code}）。请核对链接，或者过一会儿再试。', code=e.code)) from None
     except (EOFError, zlib.error, gzip.BadGzipFile):
         raise TenhouError(T('天凤没有给出这份牌谱。请核对链接，或者过一会儿再试。')) from None
-    except OSError:                        # 连不上、超时、证书不对
+    except (OSError, http.client.HTTPException):                      # 连不上、超时、证书不对、传到一半断了
         raise TenhouError(T('连不上天凤，没法取牌谱。请检查网络或代理，或者改用牌谱文件。')) from None
     text = b.decode('utf-8', 'replace')
     if len(b) > MAX_LOG or '<mjloggm' not in text[:2000]:

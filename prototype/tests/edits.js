@@ -1,7 +1,7 @@
 // 改牌谱的回归测试：node prototype/tests/edits.js
 // 用 AI 自我对局的牌谱：手里的任何一张都换得了；去掉宝牌时，自己的宝牌清零，别家亮出来的宝牌一张不多一张不少
 const fs = require('fs'), path = require('path');
-const C = require('../lib/core'), E = require('../lib/edits'), S = require('../lib/sanma'), { table } = require('../lib/table'), { buildCombos } = require('../lib/common'), { T, toMjai } = require('../lib/mjai'), { parseRound } = require('../lib/majsoul'), { enc } = require('./encode');
+const C = require('../lib/core'), E = require('../lib/edits'), S = require('../lib/sanma'), { table } = require('../lib/table'), { buildCombos, setScores, declare } = require('../lib/common'), { T, toMjai } = require('../lib/mjai'), { parseRound } = require('../lib/majsoul'), { enc } = require('./encode');
 let bad = 0;
 const ck = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); bad += !ok; console.log(ok ? '通过' : '失败', name, ok ? '' : `${JSON.stringify(got)} 应为 ${JSON.stringify(want)}`); };
 const tally = () => { const why = {}; let n = 0; return { why, run(f) { n++; try { f(); } catch (e) { why[e.message] = (why[e.message] || 0) + 1; } }, get n() { return n; } }; };
@@ -132,6 +132,40 @@ const w2 = west({ zhuangfeng: 2, jushu: 1 }), j2 = w2.o.strip(['接近终局']);
 ck('四人：西 2 局当作南 1 局，亲家还是那一家', [w2.o.F.includes('接近终局'), sk1(j2).bakaze, sk1(j2).kyoku, calls(j2).has(sk1(j2).oya)], [true, 'S', 1, true]);
 ck('四人：西 1 局也拆，南 1 局不拆，南 2 局挪到南 1 局', [west({ zhuangfeng: 2 }), west({ zhuangfeng: 1 }), west({ zhuangfeng: 1, jushu: 1 })].map(y => y.o.F.includes('接近终局')).concat(sk1(west({ zhuangfeng: 1, jushu: 1 }).o.strip(['接近终局'])).kyoku), [true, false, true, 1]);
 ck('四人：以前的记录里，西场没有这一项', E.factors(w2.x, 1, { since6: false }).F.includes('接近终局'), false);
+// 东风战，而且主 AI 知道：东 2 局起就拆；南入以后每一局都可能是最后一局，和东 1 局比
+const short = q => E.factors(see(evOpen(q), 1), 1, { east: true });
+ck('四人：东风战从东 2 局起拆“接近终局”，当成半庄的 AI 不拆', [short({}), short({ jushu: 1 }), west({ jushu: 1 }).o].map(o => o.F.includes('接近终局')), [false, true, false]);
+ck('四人：东 3 局挪到东 1 局，南 1 局也当作东 1 局', [{ jushu: 2 }, { zhuangfeng: 1 }].map(q => (k => [k.bakaze, k.kyoku])(sk1(short(q).strip(['接近终局'])))), [['E', 1], ['E', 1]]);
+const eastHand = evOpen({ zhuangfeng: 1 });
+eastHand[0].qipai.shoupai[1] = 'm4567p456s578z266';
+ck('四人：东风战南入后手里有南，换场风会改变役牌，不拆', E.factors(see(eastHand, 1), 1, { east: true }).strip(['接近终局']), null);
+
+// ---------- 点数拉平以后，同分的名次只看座位，所以各种名次都备一套 ----------
+const place = (s, me) => s.filter((x, i) => i != me && x > s[me]).length;
+/** 每套点数：合计不变、没有人和自己同分、自己依次排在同分那几家的第一到最后，和拉平的点数差不到一千 */
+const even = (j, n, paid = []) => {
+  const now = j.ev[1].scores, after = s => s.map((x, i) => x - (paid.includes(i) ? 1000 : 0));
+  return (j.scores || []).map(s => [s.reduce((a, b) => a + b) == now.reduce((a, b) => a + b), s.every((x, i) => x % 100 == 0 && Math.abs(x - now[i]) < 1000), after(s).filter(x => x == after(s)[j.id]).length, place(after(s), j.id)].join());
+};
+const want = (k, up = 0) => Array.from({ length: k }, (_, i) => ['true', 'true', 1, i + up].join());
+const uneven = evOpen({ defen: [40000, 30000, 20000, 10000], jushu: 2, zhuangfeng: 1 }), oUneven = E.factors(see(uneven, 1), 1);
+for (const S1 of [['点数状况'], ['点数状况', '接近终局'], ['点数状况', '副露家是亲家']]) ck('四人：没有人立直，四种名次各一套点数：' + S1, even(oUneven.strip(S1), 4), want(4));
+ck('四人：别的组合、以前的记录，都没有这几套', [oUneven.strip(['接近终局']).scores, E.factors(see(uneven, 1), 1, { since7: false }).strip(['点数状况']).scores], [undefined, undefined]);
+ck('四人：手动拉平点数也一样；又写成别的点数就不用', [[{ op: 'flat_scores' }], [{ op: 'flat_scores' }, { op: 'scores', values: [25000, 25000, 25000, 25000] }]].map(e => even(E.apply(see(uneven, 1), 1, e), 4)), [want(4), []]);
+const start = (scores, kyotaku) => ({ type: 'start_kyoku', kyotaku, scores }), paid = s => ({ type: 'reach_accepted', actor: s });
+const flatted = (n, me, stick, who) => setScores({ id: me, ev: [{ type: 'start_game' }, start(Array(n).fill((n == 4 ? 25000 : 35000) - (stick * 1000) / n).map((x, i) => (n == 4 ? x : Math.floor(x / 100) * 100 + (i < (stick * 10) % 3 ? 100 : 0))), stick), ...who.map(paid)] }, n);
+for (const [n, me, stick, who, k, up] of [[4, 0, 0, [2], 3, 0], [4, 3, 1, [0, 1], 2, 0], [4, 1, 2, [0, 2, 3], 0, 0], [4, 1, 0, [1, 2], 2, 2], [3, 0, 0, [], 3, 0], [3, 1, 1, [2], 2, 0], [3, 2, 2, [0], 2, 0], [3, 0, 1, [1, 2], 0, 0]])
+  ck(`${n} 人：座位 ${me}、供托 ${stick}、立直的是 ${who.join('、') || '没有人'}`, even(flatted(n, me, stick, who), n, who), want(k, up));
+
+// ---------- 立直时切哪张：改动以后接上宣言 ----------
+const tenpai = q => ({ id: 0, ev: [{ type: 'start_game' }, { type: 'start_kyoku', scores: [1000, 0, 0, 0], tehais: [['1m', '2m', '3m', '4p', '5pr', '6p', '7s', '8s', '9s', 'E', 'E', 'E', 'P'], [], [], []] }, { type: 'tsumo', actor: 0, pai: '9m' }, ...q] });
+ck('接上宣言；开过暗杠也认得', [declare(tenpai([]), C.M).ev.at(-1), declare(tenpai([{ type: 'dahai', actor: 0, pai: '9m' }, { type: 'tsumo', actor: 0, pai: 'E' }, { type: 'ankan', actor: 0, consumed: ['E', 'E', 'E', 'E'] }, { type: 'tsumo', actor: 0, pai: 'C' }]), C.M).ev.length], [{ type: 'reach', actor: 0 }, 8]);
+const poor = tenpai([]), apart = tenpai([]);
+poor.ev[1].scores = [900, 0, 0, 0];
+apart.ev[1].tehais[0][0] = '9p';
+ck('没听牌、不到 1000 点就说清楚', [apart, poor].map(j => { try { return declare(j, C.M); } catch (e) { return e.message; } }), ['改完以后手牌没有听牌，不能立直', '自家已经立直，开局点数不能少于 1000']);
+ck('什么都不去掉就已经不合法：不拆，也不会一直转', buildCombos(['点数状况'], () => null).all, null);
+
 const windHand = evOpen({ zhuangfeng: 2, jushu: 1 });
 windHand[0].qipai.shoupai[1] = 'm4567p456s578z367';
 ck('四人：手里有西，换场风会改变役牌，不拆', E.factors(see(windHand, 1), 1).strip(['接近终局']), null);

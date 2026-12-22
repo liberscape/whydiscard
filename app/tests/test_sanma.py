@@ -120,6 +120,17 @@ class 三人示例牌谱(unittest.TestCase):
                   {'op': 'scores', 'values': [t['startScores'][0] + 5000, t['startScores'][1] - 5000, t['startScores'][2]]}):
             self.assertIn('total', self.try_(e), e)
 
+    def test_立直时切哪张也能改条件重跑(self):
+        keys = [k for k in self.a.decisions if self.a._after_reach(*k)][:2]
+        self.assertTrue(keys)
+        for key in (*keys, AT):
+            a, b = [c['act'] for c in self.a.detail(*key)['candidates']][:2]
+            f = self.a.compare(*key, a, b, wait=60)
+            r = self.a.whatif(*key, [a], [b], [{'name': x['name'], 'edits': [{'op': 'strip', 'names': [x['name']]}]} for x in f['items']] or [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
+            self.assertAlmostEqual(r['base'], f['total'], 3)
+            for c, x in zip(r['cases'], f['items']):
+                self.assertAlmostEqual(c['total'], f['total'] - x['single'], 3, (key, x['name']))
+
     def test_不合法的改动说清楚原因(self):
         for e, word in (({'op': 'kita', 'who': '自家', 'count': 4}, '只能改少'), ({'op': 'kita', 'who': '上家', 'count': 5}, 'count'), ({'op': 'kita', 'who': '对面', 'count': 0}, 'who'),
                         ({'op': 'dora', 'indicator': '5m'}, '没有 5万'), ({'op': 'dora', 'indicator': 'x'}, '有效的牌'), ({'op': 'unriichi', 'who': '下家'}, '没有立直'), ({'op': 'closed', 'who': '自家'}, '没有副露'),

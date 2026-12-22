@@ -830,7 +830,7 @@ function renderIdle(rd, step) {
   const jumpBtn = k => { const n = S.decs.filter(KINDS[k].test).length; return `<button class="ghost" data-kind="${k}" ${n ? '' : 'disabled'}>${KINDS[k].name()} <span class="num">${n}</span></button>`; };
   const result = end ? `<div class="card"><h3>${esc(describeEnd(rd.end))}</h3>${yakuList(rd.end)}<table class="result-table">${rd.seats.map((s, r) => `<tr><td>${who(r)}<small>${T(s.wind + '#风')}${s.dealer ? ' · ' + T('亲家') : ''}</small></td>
       <td class="num ${rd.end.delta[r] > 0 ? 'pos' : rd.end.delta[r] < 0 ? 'neg' : ''}">${signedPts(rd.end.delta[r])}</td><td class="num">${rd.end.scores[r]}</td></tr>`).join('')}</table></div>` : '';
-  const east = o.east && set.east ? `<p class="hint">${eastBlind() ? three() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 2、东 3 局尤其明显。', { ai: esc(eastBlind()) }) : T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
+  const east = o.east && set.east ? `<p class="hint">${eastBlind() ? three() ? T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 2、东 3 局尤其明显。', { ai: esc(eastBlind()) }) : T('这份是东风战。{ai} 把对局当成半庄，以为后面还有南场，所以点数和终局的影响会被低估，东 3、东 4 局尤其明显。用半庄牌谱试过：让 Mortal 298k 把南 4 局当成东 4 局，六手里约有一手首选会变。', { ai: esc(eastBlind()) }) : o.opts.east ? T('这份是东风战，AI 也知道：从东 2 局起，“接近终局”会单独拆出来。') : T('这份是东风战，AI 也知道。只是“接近终局”不会单独拆出来，它的影响算在“局面本身”里。')}</p>` : '';
   $('detail').innerHTML = `${east}${result}${topCard()}<div class="card"><h3>${end ? T('这一局结束了') : T('这一步不需要你做选择')}</h3>
       <p class="lead">${agreement(o)}${T('。')}${T('跳到下一处：')}</p>
       <div class="jumps">${kinds().map(jumpBtn).join('')}</div>
@@ -1070,7 +1070,6 @@ function answerHtml(x) {
 }
 
 function askCard(d) {
-  if (d.after_reach) return '';
   if (factorsOf(d)?.pending || (cmpOf(d) && !cmpOf(d).f && !cmpOf(d).error)) return `<div class="card" data-card="ask"><h3>${T('检验你的理由')}</h3><p class="note">${T('这一手的要素表还在计算，算完再提问。')}</p></div>`;
   const job = jobHere(), here = job && isOpen(job.round, job.event), hint = d.actual === d.best ? T('写下理由，或者问“如果……会怎样”') : T('你当时为什么{say}？写下理由，或者问“如果……会怎样”', { say: say(d.actual) });
   const body = !S.llm ? '' : !S.llm.ready
@@ -1245,7 +1244,7 @@ const redo = () => { const { id, players } = S.analysis; closeSettings(); runAna
 function flowRedo() {
   const box = $('flow-redo'), was = S.analysis?.opts;
   if (!box) return;
-  const old = was && !was.since6;
+  const old = was && !was.since7;
   box.innerHTML = `<p class="note">${T('上面两项对以后分析的牌谱有效。')}${old ? T('正在看的这份是用以前的版本分析的，重新分析才会用上后来改进的算法。') : ''}</p>${was && (old || was.flow !== set.flow || was.threat !== set.threat) ? `<p class="edit-row"><button class="primary" id="flow-again">${T('用新的设置重新分析这份牌谱')}</button></p>` : ''}`;
   if ($('flow-again')) $('flow-again').onclick = redo;
 }

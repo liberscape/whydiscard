@@ -1,7 +1,7 @@
 """Mortal 推理（JAX/CPU），支持官方 v1～v4 四种结构和任意的块数、通道数。权重用 loadpth 以纯数据方式读取，不执行 pickle 里的代码。
 按官方 model.py 手写的等价实现；v4 用真实权重、v1～v4 用随机权重和官方 PyTorch 逐数值核对过（tests/compare_official.py）。"""
 
-import sys, os, json
+import sys, os, json, itertools
 from functools import partial
 import numpy as np, jax, jax.numpy as jnp
 
@@ -157,6 +157,25 @@ TILE = [f'{n}{s}' for s in 'mps' for n in range(1, 10)] + list('ESWNPFC')
 ACT = TILE + ['5mr', '5pr', '5sr', 'reach', 'chi_low', 'chi_mid', 'chi_high', 'pon', 'kan', 'hora', 'ryukyoku', 'pass', 'kita']
 
 
+BATCHES = (8, 16, 32, 64)
+
+
+def in_batches(items, shape, acts, run):
+    """items: [(编码后的局面, 能做的动作), ...] → (n, acts)。run 是 jax 编译过的网络。
+    items 给生成器更快：jax 在后台算着这一批时，接着编码下一批"""
+    done = lambda y, k: np.asarray(y)[:k]  # 先取回再切：直接切 jax 的结果，每遇到一个新长度又要编译一次
+    out, items = [], iter(items)
+    while part := list(itertools.islice(items, BATCHES[-1])):
+        size = next(b for b in BATCHES if b >= len(part))  # 补齐到几种固定的大小，免得每个大小都重新编译
+        x, m = np.zeros((size, *shape), np.float32), np.ones((size, acts), bool)
+        for t, (a, b) in enumerate(part):
+            x[t], m[t] = a, b
+        if len(out) > 1:
+            out[-2] = done(*out[-2]), None  # 最多排两批，免得编码快过计算时越积越多
+        out.append((run(jnp.asarray(x), jnp.asarray(m)), len(part)))
+    return np.concatenate([done(*o) for o in out]) if out else np.zeros((0, acts))
+
+
 class Mortal:
     """一份 Mortal 权重。logits 就是 Q 值，倾向 = softmax(Q)"""
 
@@ -176,39 +195,33 @@ class Mortal:
             s.update(json.dumps(e))
         return self.encode_state(s)
 
-    def q(self, items, bs=64):
-        """items: [(obs(通道,34), mask(46)), ...] -> Q (n,46)"""
-        out = []
-        for i in range(0, len(items), bs):
-            k = len(items[i : i + bs])
-            x = np.zeros((bs, self.channels, 34), np.float32)
-            m = np.ones((bs, 46), bool)
-            for t, (a, b) in enumerate(items[i : i + bs]):
-                x[t] = a
-                m[t] = b
-            out.append(np.asarray(fwd(self.W, jnp.asarray(x.transpose(0, 2, 1)), jnp.asarray(m), self.version))[:k])
-        return np.concatenate(out) if out else np.zeros((0, 46))
+    def q(self, items):
+        """items: [(obs(通道,34), mask(46)), ...] -> Q (n,46)。给生成器更快：jax 在后台算着这一批时，接着编码下一批"""
+        return in_batches(((a.T, b) for a, b in items), (34, self.channels), 46, lambda x, m: fwd(self.W, x, m, self.version))
 
     def logits_final(self, js):
         """每个局面（一局牌谱到某一刻为止）在最后那一刻的 logits"""
-        return self.q([self.encode(j) for j in js])
+        return self.q(self.encode(j) for j in js)
 
     def logits_at(self, P, points):
         """P：prep 的结果；points：[(局, 事件号)]，按顺序。返回 (n,46)"""
-        want, X = {}, []
+        want = {}
         for r, i in points:
             want.setdefault(r, set()).add(i)
-        for ri, r in enumerate(P['rounds']):
-            if ri not in want:
-                continue
-            s = PlayerState(r['id'])
-            for i, e in enumerate(r['ev']):
-                if i == 0:
+
+        def states():
+            for ri, r in enumerate(P['rounds']):
+                if ri not in want:
                     continue
-                s.update(json.dumps(e))
-                if i in want[ri]:
-                    X.append(self.encode_state(s))
-        return self.q(X)
+                s = PlayerState(r['id'])
+                for i, e in enumerate(r['ev']):
+                    if i == 0:
+                        continue
+                    s.update(json.dumps(e))
+                    if i in want[ri]:
+                        yield self.encode_state(s)
+
+        return self.q(states())
 
 
 _DEFAULT = None
@@ -221,13 +234,15 @@ def default():
     return _DEFAULT
 
 
-def q_batch(items, bs=64):
-    return default().q(items, bs)
+def q_batch(items):
+    return default().q(items)
 
 
 def encode(j):
     return default().encode(j)
 
+
+TOGETHER = 512  # 一次最多交给 AI 多少个局面
 
 # 花色对调：局面含义不变，用来估计噪声，也用来取平均降噪
 SWAPS = [
@@ -264,12 +279,26 @@ def swap(j, mp):
     return out
 
 
-def marked(j, i):
-    """用第 i 套宝牌指示牌。剥离“手里的宝牌”时，换成哪一种会带来一点波动，所以每种等价写法各用一套，一起取平均（prototype/lib/common.js 的 doraSwaps）"""
-    if not j.get('marks'):
-        return j
-    marks = iter(j['marks'][i % len(j['marks'])])
-    return {**j, 'ev': [{**e, 'dora_marker': next(marks)} if 'dora_marker' in e else e for e in j['ev']]}
+def variant(j, i, s=None):
+    """第 i 种等价写法用的局面：剥离“手里的宝牌”时用第 i 套指示牌，“点数状况”拉平后用第 s 套点数（见 turns）。
+    换成哪种宝牌、同分时名次怎么排，都会带来和这一手无关的差别，所以轮着用，一起取平均（prototype/lib/common.js 的 doraSwaps、evenScores）"""
+    if j.get('marks'):
+        marks = iter(j['marks'][i % len(j['marks'])])
+        j = {**j, 'ev': [{**e, 'dora_marker': next(marks)} if 'dora_marker' in e else e for e in j['ev']]}
+    if s is not None:
+        j = {**j, 'ev': [{**e, 'scores': j['scores'][s]} if e['type'] == 'start_kyoku' else e for e in j['ev']]}
+    return j
+
+
+def turns(k, n):
+    """k 套点数（自己在同分的几家里排第 1～k）分给 n 种等价写法，第 i 种用哪几套。各套次数相同，或者前后对称（多出来的给中间的名次），平均名次都在正中；
+    做不到时（三人麻将 3 种写法、2 种名次）每种写法把每一套都算一遍。只算一种写法的 AI（Akochan）自己会推算终局的名次，用不着，照原样"""
+    if n == 1 or not k:
+        return [[None]] * n
+    r = n % k
+    if (k - r) % 2 and r:
+        return [[*range(k)]] * n
+    return [[i % k] for i in range(n - r)] + [[(k - r) // 2 + i] for i in range(r)]
 
 
 def swaps_for(ai):
@@ -284,14 +313,19 @@ def scores(js, ai=None, red_fallback=True):
     red_fallback：布尔值或按局面的布尔列表；剥离宝牌把赤5变成普通5时启用，手动换走赤5的 whatif 则关闭"""
     ai = ai or default()
     if not getattr(ai, 'uses_history', False):
-        js = [{k: j[k] for k in ('id', 'ev', 'marks') if k in j} for j in js]  # 不看历史的 AI 不用交换前几局
+        js = [{k: j[k] for k in ('id', 'ev', 'marks', 'scores') if k in j} for j in js]  # 不看历史的 AI 不用交换前几局
     acts = ACT if getattr(ai, 'players', 4) == 3 else ACT[:46]
-    out = np.stack(
-        [
-            np.asarray(ai.logits_final([swap(marked(j, i), mp) for j in js]), float)[:, [ACT.index(swap_tile(t, mp)) for t in acts]]
-            for i, mp in enumerate(swaps_for(ai))
-        ]
-    )
+    ways = swaps_for(ai)
+    back = np.array([[ACT.index(swap_tile(t, mp)) for t in acts] for mp in ways])
+    rows = [(i, n, s) for i in range(len(ways)) for n, j in enumerate(js) for s in turns(len(j.get('scores') or ()), len(ways))[i]]
+    out, times = np.zeros((len(ways), len(js), len(acts))), np.zeros((len(ways), len(js), 1))
+    for a in range(0, len(rows), TOGETHER):  # 各种写法一起算：局面少的时候，比一种一种地算快好几倍
+        part = rows[a : a + TOGETHER]
+        X = np.asarray(ai.logits_final([swap(variant(js[n], i, s), ways[i]) for i, n, s in part]), float)
+        for (i, n, _), x in zip(part, X):
+            out[i, n] += x[back[i]]
+            times[i, n] += 1
+    out /= times  # 同一种写法用了几套点数的，取平均
     if red_fallback:
         mask = np.ones((1, len(js)), bool) if red_fallback is True else np.asarray(red_fallback, bool)[None, :]
         for red in (34, 35, 36):  # 剥离宝牌会把赤5变成普通5，这时“切赤5”要跟着换成“切5”

@@ -372,6 +372,14 @@ class 链接(unittest.TestCase):
             with p, self.assertRaises(UserError) as c:
                 service.readable(LINK, True)
             self.assertIn(said, c.exception.args[0])
+        def cut(n):                        # 传到一半断开。分块传输的抛 IncompleteRead；写明长度的 read(n) 不报错，要自己看还差多少
+            raise http.client.IncompleteRead(b'<mjloggm')
+        for read, left in ((cut, None), (lambda n: b'<mjloggm ver="2.3"><SHUFFLE', 900)):
+            p, o = self.reply(b'')
+            o.open.return_value.__enter__.return_value = mock.Mock(read=read, length=left)
+            with p, self.assertRaises(UserError) as c:
+                service.readable(LINK, True)
+            self.assertIn('连不上天凤', c.exception.args[0])
         for body in (b'', b'<html>not found</html>', b'\x1f\x8bbroken', b'<mjloggm' + b' ' * (tenhou.MAX_LOG + 1)):
             p, _ = self.reply(body)
             with p, self.assertRaises(UserError) as c:

@@ -103,6 +103,59 @@ function setMarks(j, swaps) {
 }
 
 /**
+ * 点数拉平以后，没有扣过立直棒的几家同分，名次就只看谁的座位在前：东 1 局的亲家算第一，坐在最后的算第四。
+ * 这和这一手的取舍无关，可越接近终局，AI 越看重名次，拉平以后的结果就会随座位变。所以各种名次都备一套点数：
+ * 自己排在同分那几家的第一、第二……时，别家少或多一两百点，合计不变。打分时轮着用，取平均（mortal_net.variant）。
+ * ev：[…, start_kyoku, …]，点数已经拉平；me：自己的座位。没有人和自己同分时返回空的
+ */
+function evenScores(ev, me, n) {
+  const k = ev.find(e => e.type == 'start_kyoku'),
+    paid = s => ev.filter(e => e.type == 'reach_accepted' && e.actor == s).length,
+    tied = [...Array(n - 1).keys()].map(i => (me + i + 1) % n).filter(s => paid(s) == paid(me)),
+    all = k.scores.reduce((a, b) => a + b) / 100,
+    each = Math.floor(all / n);
+  if (!tied.length) return [];
+  return [...Array(tied.length + 1).keys()].map(r => {
+    const up = tied.slice(0, r), // 排在自己前面的
+      down = tied.slice(r),
+      out = Array(n).fill(each);
+    for (const s of up) out[s]++;
+    for (const s of down) out[s]--;
+    const rest = all - out.reduce((a, b) => a + b);
+    out[(rest > 0 ? up : down)[0] ?? me] += rest;
+    return out.map(x => x * 100);
+  });
+}
+/** 给点数拉平过的局面附上各种名次的点数。要等换亲家、换局数都做完，座位才定下来 */
+function setScores(j, n) {
+  const all = evenScores(j.ev, j.id, n);
+  if (all.length) j.scores = all;
+  return j;
+}
+
+/** 接上自己的立直宣言，用来评估“立直时切哪张”。改动以后不能立直了就报错。M：majiang-core */
+function declare(j, M) {
+  const five = t => (t.length == 3 ? '0' + t[1] : t),
+    hand = [],
+    kans = [];
+  for (const e of j.ev) {
+    if (e.type == 'start_kyoku') {
+      if (e.scores[j.id] < 1000) throw Error('自家已经立直，开局点数不能少于 1000');
+      hand.push(...e.tehais[j.id]);
+    }
+    if (e.actor != j.id) continue;
+    if (e.type == 'tsumo') hand.push(e.pai);
+    else for (const t of e.type == 'kita' ? ['N'] : e.consumed || (e.type == 'dahai' ? [e.pai] : [])) hand.splice(hand.indexOf(t), 1);
+    if (e.type == 'ankan') kans.push(e.consumed[0]);
+  }
+  const code = t => ('ESWNPFC'.includes(t) ? 'z' + ('ESWNPFC'.indexOf(t) + 1) : five(t)[1] + five(t)[0]),
+    tiles = 'mpsz'.split('').map(s => (n => n && s + n)(hand.map(code).filter(x => x[0] == s).map(x => x[1]).join(''))).join(''),
+    melds = kans.map(t => (c => ',' + c[0] + (c[1] == '0' ? '5' : c[1]).repeat(4))(code(t))).join('');
+  if (M.Util.xiangting(M.Shoupai.fromString(tiles + melds)) > 0) throw Error('改完以后手牌没有听牌，不能立直');
+  return { ...j, ev: [...j.ev, { type: 'reach', actor: j.id }] };
+}
+
+/**
  * 按 F 生成全部 2^|F| 种剥离组合。若某一要素在当前手牌下无法合法剥离（如手牌太散，找不到能换的宝牌指示牌），
  * 只跳过无法剥离的要素（记进 skipped），保留其余合法要素，而不是把整张要素表一起作废。
  */
@@ -120,6 +173,7 @@ function buildCombos(F, strip) {
 
   let cur = [...F];
   const skipped = [];
+  if (!strip([])) return { F: cur, all: null, skipped }; // 什么都不去掉就已经不合法，怎么拆也没有用
   let res = tryAll(cur);
   if (res.ok) return { F: cur, all: res.all, skipped };
 
@@ -160,4 +214,4 @@ function guard(i, read, any) {
   }
 }
 
-module.exports = { rng, newest, pickDealerShift, doraSwaps, numberMarks, setMarks, buildCombos, odd, illegal, guard };
+module.exports = { rng, newest, pickDealerShift, doraSwaps, numberMarks, setMarks, setScores, declare, buildCombos, odd, illegal, guard };

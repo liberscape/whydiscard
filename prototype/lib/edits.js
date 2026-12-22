@@ -5,7 +5,7 @@ const C = require('./core'),
   { toMjai, T } = require('./mjai'),
   W = require('./flow'),
   { nm } = require('./render'),
-  { rng, newest, pickDealerShift, numberMarks, setMarks } = require('./common');
+  { rng, newest, pickDealerShift, numberMarks, setMarks, setScores } = require('./common');
 const REL = ['自家', '下家', '对面', '上家'];
 const IN = x => {
   const z = { E: 'z1', S: 'z2', W: 'z3', N: 'z4', P: 'z5', F: 'z6', C: 'z7' };
@@ -64,13 +64,13 @@ function shiftSeats(j, k) {
     }),
   };
 }
-const shiftRound = (j, k, south) =>
+const shiftRound = (j, k, wind) =>
   sk(shiftSeats(j, k), e => {
     e.oya = (e.oya + k) % 4;
     e.kyoku = e.oya + 1;
-    if (south) e.bakaze = 'S';
+    if (wind) e.bakaze = wind;
     return e;
-  }); // 亲家关系不变，只挪局数。south：连场风也当作南（只有西入以后用）
+  }); // 亲家关系不变，只挪局数。wind：连场风也换（只有进了延长赛以后用）
 const flat = j =>
   sk(j, e => {
     const a = (100000 - 1000 * e.kyotaku) / 4;
@@ -89,8 +89,9 @@ const onEvents = (j, f) => (ev => ev && { id: j.id, ev: [j.ev[0], ...ev] })(f(j.
 // ---- 标准要素：自动判断这一手适用哪些，并返回“剥离任意子集”的函数 ----
 // flow：要不要连“某家副露”和“巡目”一起算（设置里能关）。它们总是排在最后，所以不算它们的结果就是前面那几种组合
 // threat：没有人立直时，副露三组以上的那家是亲家，要不要算（也跟着设置走）
-// since6：0.6.0 起才有的拆法。以前存下来的记录里没有它们，回看时关掉，要素才对得上
-function factors(v, l, { flow = true, threat = true, since6 = true } = {}) {
+// since6、since7：0.6.0、0.7.0 起才有的拆法。以前存下来的记录里没有它们，回看时关掉，要素和数值才对得上
+// east：东风战，而且主 AI 知道（只有 Miai）。别的 AI 都当成半庄，东场对它们来说离终局还远，拆出来没有意义
+function factors(v, l, { flow = true, threat = true, since6 = true, since7 = true, east = false } = {}) {
   const q = v[0].qipai,
     rs = C.riichiSeats(v, l).map(x => x[0]),
     who = since6 ? threats(v, l) : rs;
@@ -98,9 +99,10 @@ function factors(v, l, { flow = true, threat = true, since6 = true } = {}) {
     B = p.shoupai._bingpai;
   const F = rs.map(s => REL[(s - l + 4) % 4] + '立直');
   if (q.defen.some(x => Math.abs(x - 25000) >= 3000)) F.push('点数状况');
-  // 西入以后每一局都可能是最后一局，挪到西 1 局等于没挪，要当作南 1 局
-  const west = q.zhuangfeng > 1;
-  if (west ? since6 : q.zhuangfeng == 1 && q.jushu >= 1) F.push('接近终局');
+  // 西入（东风战是南入）以后每一局都可能是最后一局，挪到西 1 局等于没挪，要当作南 1 局（东风战是东 1 局）
+  const last = east ? 0 : 1, // 正常打到哪个场风
+    over = q.zhuangfeng > last;
+  if (over ? since6 : q.zhuangfeng == last && q.jushu >= 1) F.push('接近终局');
   // 换亲家时，新亲家不能是自己或在进攻的家，且自己新旧自风都不能是手牌或副露里的对子/刻子/杠（否则凭空多/少役牌）
   const windCount = w =>
     B.z[w + 1] +
@@ -123,8 +125,9 @@ function factors(v, l, { flow = true, threat = true, since6 = true } = {}) {
   const seen = C.seenCount(v, l),
     swaps = gold ? roomy(C.doraSwaps(v, l, rng(5), [...mine, ...need].map(IN)), t => seen[C.idx(t)] + extra.adds.filter(x => IN(x) == t).length) : [],
     bare = swaps.length ? C.noDora(v, l, swaps[0]) : null;
-  // 换场风会让南、西的役牌变样：自己手里有，或者有人亮出来了，就不能这样换
-  const windy = west && (windCount(1) || windCount(2) || [0, 1, 2, 3].some(k => p.model.shoupai[k]._fulou.some(f => /^z[23]/.test(f))));
+  // 换场风会让那两种风牌的役变样：自己手里有，或者有人亮出来了，就不能这样换
+  const winds = [last, q.zhuangfeng],
+    windy = over && (winds.some(w => windCount(w)) || p.model.shoupai.some(s => s._fulou.some(f => f[0] == 'z' && winds.includes(f[1] - 1))));
   const strip = S => {
     const plain = S.includes('手里的宝牌');
     if ((plain && !bare) || (windy && S.includes('接近终局'))) return null;
@@ -138,7 +141,8 @@ function factors(v, l, { flow = true, threat = true, since6 = true } = {}) {
     if (extra.F.some(f => S.includes(f)) && !(j = onEvents(j, ev => extra.strip(ev, S)))) return null;
     if (S.includes('点数状况')) j = flat(j);
     if (S.some(f => f.endsWith('是亲家'))) j = shiftSeats(j, k1);
-    if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4, west);
+    if (S.includes('接近终局')) j = shiftRound(j, (4 - q.jushu) % 4, over && 'ES'[last]);
+    if (since7 && S.includes('点数状况')) j = setScores(j, 4);
     return plain ? setMarks(j, swaps.map(w => w.map(T))) : j;
   };
   return { F, strip, ...(extra.turn ? { turn: extra.turn } : {}) };
@@ -179,19 +183,20 @@ function check(e, v, l) {
         throw Error(REL[(s - l + 4) % 4] + '已经立直，开局点数不能少于 1000');
   }
 }
-function stripOnly(v, l, edits) {
+function stripOnly(v, l, edits, opts) {
   if (edits.length > 1) throw Error('strip 不能和别的改动混用；要去掉几项就都写进 names');
   const names = edits[0].names,
-    { F, strip } = factors(v, l);
+    { F, strip } = factors(v, l, opts);
   if (!Array.isArray(names) || !names.length) throw Error('strip 要写 names');
   for (const n of names) if (!F.includes(n)) throw Error(`这一手不能剥离“${n}”，可以剥离的是：${F.join('、') || '没有'}`);
   const j = strip(names);
   if (!j) throw Error('这几项在这一手里没法干净地去掉');
   return j;
 }
-function apply(v, l, edits) {
+/** opts：剥离标准要素时用哪种拆法，同 factors */
+function apply(v, l, edits, opts = {}) {
   if (!Array.isArray(edits) || !edits.length) throw Error('没有写要改什么');
-  if (edits.some(e => e.op == 'strip')) return stripOnly(v, l, edits);
+  if (edits.some(e => e.op == 'strip')) return stripOnly(v, l, edits, opts);
   const m = C.clone(v),
     late = [];
   for (const e of edits) {
@@ -267,8 +272,10 @@ function apply(v, l, edits) {
       });
     }
   }
-  return j;
+  return isFlat(late, opts) ? setScores(j, 4) : j;
 }
+/** 最后的点数是不是拉平的（没有再写成别的点数） */
+const isFlat = (late, { since7 = true }) => (late.filter(e => /scores/.test(e.op)).at(-1) || {}).op == 'flat_scores' && since7;
 /** 自由改动里的“某家没有鸣过牌”和“还早几巡”。三人麻将也用 */
 function rewind(ev, me, n, own, need, edits, rel) {
   let out = ev;
@@ -325,4 +332,4 @@ function safer(v, l, tile, keep, most = 3) {
   }
   return { who: who.map(k => REL[(k - l + 4) % 4]), all };
 }
-module.exports = { factors, apply, rewind, hold, roomy, threats, danger, safer, newest, REL, rng };
+module.exports = { factors, apply, rewind, isFlat, hold, roomy, threats, danger, safer, newest, REL, rng };

@@ -14,7 +14,7 @@ import numpy as np
 
 import loadpth
 import sanma
-from mortal_net import CFG, _p, mish
+from mortal_net import CFG, _p, in_batches, mish
 from weights import WeightError, hakugin_info, split_state
 
 TEMPERATURE = 0.2
@@ -26,7 +26,6 @@ PIN_CH = np.array([5, 31, 530, 537, 544, *range(668, 677), *range(702, 711)])
 SOU_CH = np.array([6, 32, 531, 538, 545, *range(677, 686), *range(711, 720)])
 SWAP = np.arange(780)
 SWAP[PIN_CH], SWAP[SOU_CH] = SOU_CH, PIN_CH
-BATCHES = (8, 16, 32, 64)
 
 
 def weights(path):
@@ -166,39 +165,30 @@ class Hakugin:
 
     def q(self, items):
         """items: [(obs(780,34), mask(44)), ...] → 原始的 Q (n,44)"""
-        out, most = [], BATCHES[-1]
-        for i in range(0, len(items), most):
-            part = items[i : i + most]
-            size = next(b for b in BATCHES if b >= len(part))  # 补齐到几种固定的大小，免得每个大小都重新编译
-            x, m = np.zeros((size, 780, 34), np.float32), np.ones((size, 44), bool)
-            for t, (a, b) in enumerate(part):
-                x[t], m[t] = a, b
-            out.append(np.asarray(forward(self.W, self.kinds, x, m))[: len(part)])
-        return np.concatenate(out) if out else np.zeros((0, 44))
+        return in_batches(items, (780, 34), 44, lambda x, m: forward(self.W, self.kinds, x, m))
 
     def logits(self, items):
         """→ (n,47)，动作编号见 sanma.py"""
-        out = np.full((len(items), sanma.N), -np.inf)
-        out[:, sanma.FROM44] = self.q(items) / TEMPERATURE
+        q = self.q(items) / TEMPERATURE
+        out = np.full((len(q), sanma.N), -np.inf)
+        out[:, sanma.FROM44] = q
         return out
 
     def logits_final(self, js):
-        items = []
-        for j in js:
-            for _, s, _ in sanma.walk(j['id'], j['ev']):
-                pass
-            items.append(s.encode_obs(sanma.VERSION, False))
-        return self.logits(items)
+        def states():
+            for j in js:
+                for _, s, _ in sanma.walk(j['id'], j['ev']):
+                    pass
+                yield s.encode_obs(sanma.VERSION, False)
+
+        return self.logits(states())
 
     def logits_at(self, P, points):
         """P：prep 的结果；points：[(局, 事件号)]，按顺序"""
-        want, items = {}, []
+        want = {}
         for r, i in points:
             want.setdefault(r, set()).add(i)
-        for r, rd in enumerate(P['rounds']):
-            if r in want:
-                items += [s.encode_obs(sanma.VERSION, False) for i, s, _ in sanma.walk(rd['id'], rd['ev']) if i in want[r]]
-        return self.logits(items)
+        return self.logits(s.encode_obs(sanma.VERSION, False) for r, rd in enumerate(P['rounds']) if r in want for i, s, _ in sanma.walk(rd['id'], rd['ev']) if i in want[r])
 
 
 _default = None

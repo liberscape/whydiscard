@@ -83,16 +83,16 @@ class 流程(Base):
         """理由是“点数落后，应该进攻” → 不成立，关键是两家立直（立直和别的要素放在一起比的看法）"""
         self.need_sample()
         s = self.fake({'text': '```json\n' + plan((strip('点数状况'), 'B'), (strip('接近终局'), 'B')) + '\n```', 'thinking': '先拆名次'},
-                      say('这个理由在这一手里不成立。点数状况和接近终局影响不明显，关键是对面立直（−5.48）和上家立直（−3.48）。', '不支持', ['对面立直', '上家立直']))
+                      say('这个理由在这一手里不成立。点数状况和接近终局影响不明显，关键是对面立直（−5.47）和上家立直（−3.51）。', '不支持', ['对面立直', '上家立直']))
         job = self.ask(given=False)
         a = job.answer
         self.assertEqual((job.state, a['verdict'], a['by'], a['blocked'], a['calls'], a['tokens']), ('done', '不支持', 'LLM', 0, 2, 200))
         self.assertEqual([t['relation'] for t in a['tests']], ['影响不明显', '影响不明显'])
         self.assertEqual([t['guess_ok'] for t in a['tests']], ['不符', '不符'])
         first = s.requests[0]['body']['messages'][1]['content']
-        for hidden in ('-5.48', '-3.48', '-2.11', '7.47', '要素表'):           # 写预测时看不到任何重跑数值
+        for hidden in ('-5.47', '-3.51', '-2.11', '7.43', '要素表'):           # 写预测时看不到任何重跑数值
             self.assertNotIn(hidden, first)
-        self.assertIn('-5.48', s.requests[1]['body']['messages'][1]['content'])
+        self.assertIn('-5.47', s.requests[1]['body']['messages'][1]['content'])
         self.assertEqual(self.a.detail(*self.at)['answers'], [a])
 
     def test_立直当作前提时_LLM_拿到的就是界面上的数(self):
@@ -239,12 +239,46 @@ class 流程(Base):
         llm.save({'base_url': f'http://127.0.0.1:{port}/v1', 'model': 'fake', 'key': KEY})
         self.assertIn('连不上', self.ask().error)
 
+    def test_立直时切哪张也能问(self):
+        with open(service.DEMO, encoding='utf-8') as h:
+            j = json.load(h)
+        a = Analysis(json.dumps({**j, 'rounds': j['rounds'][7:8]}), 0)
+        self.addCleanup(a.close)
+        at, whole = next(k for k in a.decisions if a._after_reach(*k)), self.a
+        self.a = a
+        self.addCleanup(setattr, self, 'a', whole)
+        s = self.fake(plan(({'op': 'flat_scores'}, 'B')), say('没有找到明确原因。', '看不出来'), say('没有找到明确原因。', '不支持'))
+        job = self.ask(at=at)
+        self.assertEqual((job.state, job.error), ('done', None))
+        self.assertIn('刚宣布立直，要选切哪张', s.requests[0]['body']['messages'][1]['content'])
+        self.assertEqual(len(job.answer['tests']), 1)
+        self.assertIsNone(job.answer['tests'][0].get('error'))
+
     def test_写结论时断线也保留重跑结果(self):
         self.fake(plan((strip(self.names[0]), 'B')), {'status': 500, 'body': {}})
         job = self.ask()
         self.assertEqual((job.state, job.answer['by']), ('done', '程序'))
         self.assertIn('暂时出错', job.answer['warning'])
         self.assertEqual(len(job.answer['tests']), 1)
+
+    def test_回应发到一半断开(self):
+        """不是连接被重置，而是对方好好地关了：IncompleteRead、BadStatusLine 都不属于 OSError"""
+        for broken, name in (({'text': '{"结论": "', 'cut': True}, 'IncompleteRead'), ({'text': '', 'garbage': True}, 'BadStatusLine')):
+            self.fake(plan((strip(self.names[0]), 'B')), broken)                          # 写结论时断：已经重跑的结果要留下
+            job = self.ask()
+            self.assertEqual((job.state, job.answer['by'], len(job.answer['tests'])), ('done', '程序', 1), name)
+            self.assertIn('中断', job.answer['warning'])
+            self.assertIn(name, job.answer['warning'])
+            self.fake(broken)                                                            # 一开始就断：说清楚，不说成程序出错
+            job = self.ask()
+            self.assertEqual(job.state, 'error')
+            self.assertIn('中断', job.error)
+            self.fake(broken)
+            with self.assertRaises(llm.LLMError) as c:                                   # 设置页的“测试连接”
+                llm.test()
+            self.assertIn('中断', str(c.exception.args[0]))
+        self.fake({'status': 500, 'body': {}, 'headers': {'Transfer-Encoding': 'chunked'}})      # 连报错的正文都没收全，也要说出 500
+        self.assertIn('500', self.ask().error)
 
     def test_token_上限(self):
         self.fake({'text': plan(), 'usage': 3999}, say('不该走到这里'))
@@ -349,6 +383,9 @@ class 设置(Base):
         self.assertFalse(llm.save({'clear_key': True})['key_state'])
 
     def test_填错时拒绝(self):
+        for host, local_ in (('127.0.0.1', 1), ('localhost', 1), ('[::1]', 1), ('192.168.1.5', 1), ('100.101.102.103', 1), ('nas', 1), ('nas.local', 1), ('nas.lan', 1),
+                             ('a.example', 0), ('100.128.0.1', 0), ('8.8.8.8', 0), ('192.168.1.5.a.example', 0)):       # 局域网和 Tailscale 上自己的电脑可以用 http
+            self.assertEqual(llm._is_local(f'http://{host}:11434/v1'), bool(local_), host)
         for q in ({'base_url': 'http://a.example/v1'}, {'base_url': 'a.example'}, {'base_url': 'https://u:p@a.example'}, {'key': '密钥'}, {'key': 'a b'},
                   {'extra': '[1]'}, {'extra': '{'}, {'extra': '{"model":"x"}'}, {'tokens': 'abc'}):
             with self.assertRaises(UserError, msg=q):
@@ -454,6 +491,17 @@ class 结论检查(unittest.TestCase):
         self.assertEqual(prompts.word('中（0.5到2）'), '中')
         self.assertEqual(explain._side_in('A (slightly unclear)'), 'A')
         self.assertEqual(explain._side_in('A or B (unclear)'), '不明显')
+
+    def test_换个说法的弱要素也拦(self):
+        """“对面的立直”和“对面立直”是同一件事，不能换个说法就放过去"""
+        facts = {'局面': {'局': '东2局', '第几巡': 9}, '要素表': {'前提': [{'要素': '对面立直', '只去掉它后的合计': 1.9, '是否明显': False}], '含立直的局面': 1.2, '合计': 2.0, '各项': [
+            {'要素': '巡目', '影响': 0.1, '是否明显': False, '只去掉它后的合计': 1.9}, {'要素': '点数状况', '影响': 0.9, '是否明显': True, '只去掉它后的合计': 1.1}]}}
+        for lang, bad in (('zh', ['主要原因是对面的立直。', '去掉对面的立直后影响是 0.90。', '主要原因是巡数已经深了。']),
+                          ('en', ['The main reason is the riichi by Toimen.', 'The main reason is the turn.']), ('ja', ['主な理由は対面立直です。', '主な理由は巡目です。'])):
+            for x in bad:
+                self.assertTrue(check.check_text(x, facts, lang), x)
+        for x in ('对面已经立直，这是前提。', '去掉对面的立直以后，合计是 1.90。', '对面的立直影响不明显。', '第 9 巡目，点数落后是主要原因。'):
+            self.assertEqual(check.check_text(x, facts, 'zh'), [], x)
 
     def test_说得对的句子不误拦(self):
         """误拦一句，LLM 就要白白重写一次。这些句子里没有“中”“发”这些牌，也没有张冠李戴"""

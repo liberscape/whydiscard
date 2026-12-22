@@ -126,7 +126,7 @@ def build_facts(d, indexed, a=None, b=None):
         '局面': {'局': T(d['name']), '第几巡': d['turn'], '余牌': t['left'], '本场': t['honba'], '供托': t['kyotaku'], '宝牌': [tile_name(x) for x in t['dora']],
                  '宝牌指示牌': [tile_name(x) for x in t['indicators']]},
         '手牌': [tile_name(x) for x in t['hand']], **({'刚摸到': tile_name(t['drawn'])} if t['drawn'] else {}),
-        **({'正在决定': deciding(t['asked'])} if t['asked'] and not t['drawn'] else {}),
+        **({'正在决定': T('刚宣布立直，要选切哪张')} if d['after_reach'] else {'正在决定': deciding(t['asked'])} if t['asked'] and not t['drawn'] else {}),
         '三家' if sanma else '四家': [{'谁': T(s['rel']), '自风': T(s['wind'] + '#风'), '亲家': s['dealer'], '点数': s['score'], '顺位': rank(s), '已立直': s['riichi'],
                  '副露': [join((tile_name(x['t']) for x in m), ' ') for m in s['melds']], **({'拔北次数': s['kita']} if sanma else {}), '牌河': river(s)} for s in t['seats']],
         '比较': {'A': side(a), 'B': side(b)},
@@ -139,6 +139,8 @@ def build_facts(d, indexed, a=None, b=None):
         facts['危险度说明'] = T('没有人立直，按副露三组以上的{who}算。只看现物、筋和字牌枚数：现物是 0，越大越危险，最大是 9', who=join(T(x) for x in d['threat']))
     if d.get('east'):
         facts['局面']['对局'] = T('东风战，打完东场就结束；但这些数值来自把它当成半庄的 AI')
+    elif d.get('short'):
+        facts['局面']['对局'] = T('东风战，打完东场就结束')
     if f and not f['attack_defense']:
         facts['注意'] = T('两边危险度差不多，不要说成进攻对防守，只说打哪张')
     if indexed:
@@ -156,7 +158,7 @@ def build_facts(d, indexed, a=None, b=None):
                         '含立直的局面' if riichi else '局面本身': round(f['base'], 2), '合计': round(f['total'], 2),
                         '各项': [{'要素': T(x['name']), '影响': round(x['value'], 2), '是否明显': x['clear'], '只去掉它后的合计': round(f['total'] - x['single'], 2),
                                 **({'比的是': T('第 {a} 巡和早 {n} 巡的第 {b} 巡', a=f['turn'][0], b=f['turn'][1], n=f['turn'][0] - f['turn'][1])} if x['name'] == '巡目' and f.get('turn') else
-                                   {'比的是': T('现在这一局和南 1 局')} if x['name'] == '接近终局' and d['name'][0] in '西北' else {}),
+                                   {'比的是': T('现在这一局和东 1 局') if d.get('short') else T('现在这一局和南 1 局')} if x['name'] == '接近终局' and d['name'][0] in ('南西北' if d.get('short') else '西北') else {}),
                                 **({'注意': T('平均下来不明显，但只去掉它时变化明显：它的作用要看别的要素在不在')} if x.get('solo') else {})} for x in f['items']]}
         x = f.get('safe')
         if x and x != 'pending':
@@ -205,8 +207,6 @@ class Job:
         if not llm.public()['ready']:
             raise UserError(T('还没有设置 LLM 接口。'))
         self.d = analysis.detail(round_, event)
-        if self.d['after_reach']:
-            raise UserError(T('“立直时切哪张”这一步暂不支持提问。'))
         custom = bool(a and b)
         if custom:                                    # 使用者自选了要比较的两边：检验和讲解都跟着它
             self.d['factors'] = analysis.compare(round_, event, a, b)

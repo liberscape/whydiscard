@@ -18,7 +18,7 @@ MAX_BODY = 20 * 1024 * 1024
 MAX_WEIGHTS = 8 * 1024 ** 3
 KINDS = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json'}     # 不查电脑上登记的文件类型，那里可能被别的软件改过
 TEXTS = {'/LICENSE.txt': 'LICENSE', '/THIRD_PARTY_NOTICES.txt': 'THIRD_PARTY_NOTICES.md'}      # 许可证和第三方声明，“关于”里点开看
-KEEP = 5                                   # 内存里最多保留最近几次分析
+KEEP = 5                                   # 内存里最多保留最近看过的几份分析
 analyses = {}
 _opening = threading.Lock()                # 同时只打开一份记录。打开时要等推理的锁（service._lock），所以拿着推理的锁时不能再来要它，也不能拿它护着 analyses
 _shelf = threading.Lock()                  # 只护着 analyses 的增删，拿着它时不做别的事
@@ -29,12 +29,17 @@ def _open_now():
         return list(analyses.values())
 
 
+def _find(id_):
+    with _shelf:                            # 正在换位置（_focus）时会有一瞬间不在里面，不拿锁会以为没有，又打开一份
+        return analyses.get(id_)
+
+
 def _analysis(id_):
     """内存里没有的，从牌谱记录里打开"""
-    a = analyses.get(id_)
+    a = _find(id_)
     if a is None:
         with _opening:
-            a = analyses.get(id_)
+            a = _find(id_)
             if a is None:
                 x = history.load(id_)
                 if x is None:
@@ -56,6 +61,9 @@ def _new(text, seat, q):
 
 def _focus(a):
     """后台要素表只给正在看的那份分析算，其余的暂停，回来看时接着算"""
+    with _shelf:
+        if a.id in analyses:                # 放到最后面：存满时先收走最久没看的，不是最早打开的
+            analyses[a.id] = analyses.pop(a.id)
     for b in _open_now():
         if b is not a:
             b.pause()

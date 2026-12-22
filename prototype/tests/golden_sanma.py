@@ -36,12 +36,12 @@ with tempfile.TemporaryDirectory() as t:  # 2026-12-21 定的基准
     ck('攻防难局', sorted(T), sorted(want))
     for k, v in want.items():
         ck(f'{k} 合计', T[k]['total'], v)
-    for k, v in {'下家立直': -5.357, '点数状况': -0.48, '接近终局': -0.142, '自己是亲家': 0.469, '自己拔的北': 0.404, '立直家拔的北': -0.157}.items():
+    for k, v in {'下家立直': -5.379, '点数状况': -0.428, '接近终局': -0.152, '自己是亲家': 0.495, '自己拔的北': 0.399, '立直家拔的北': -0.156}.items():  # 2026-12-22 点数拉平后各种名次轮着用
         ck('(6, 40) ' + k, T[6, 40]['shapley'][k], v)
     g = given(T[6, 40]['combos'], T[6, 40]['F'])
-    for k, v in {'base': -0.782, 'without': 4.929}.items():
+    for k, v in {'base': -0.833, 'without': 4.929}.items():
         ck('(6, 40) 立直前提 ' + k, g[k], v)
     ck('(3, 97) 比的是哪两巡', T[3, 97]['turn'], [15, 8])  # 2026-12-22 拆出巡目
-    ck('(3, 97) 巡目', T[3, 97]['shapley']['巡目'], -0.847)
+    ck('(3, 97) 巡目', T[3, 97]['shapley']['巡目'], -0.866)
 print('\n全部通过' if not bad else f'\n{bad} 项失败')
 sys.exit(bool(bad))

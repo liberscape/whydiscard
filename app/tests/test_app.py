@@ -185,6 +185,28 @@ class 示例牌谱(unittest.TestCase):
             with self.assertRaises(UserError):
                 self.a.whatif(r, e, *bad, [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
 
+    def test_立直时切哪张也能改条件重跑(self):
+        """宣言之前改，再接上宣言。和要素表是同一套算法，所以合计、只去掉一项的合计都要对得上；别的手也一样"""
+        j = json.loads(read(service.DEMO))
+        south3 = [Analysis(json.dumps({**j, 'rounds': j['rounds'][7:8]}), seat) for seat in (0, 3)]      # 这一局里，这两家立直时都有两张可切
+        after = [(x, k) for x in south3 for k in x.decisions if x._after_reach(*k)]
+        for x in south3:
+            self.addCleanup(x.close)
+        self.assertEqual(len(after), 2)
+        for x, key in (*after, (self.a, next(iter(self.a.factors))), (self.a, next(k for k in self.a.decisions if k not in self.a.V))):
+            a, b = [c['act'] for c in x.detail(*key)['candidates']][:2]
+            f = x.compare(*key, a, b, wait=60)
+            names = [x['name'] for x in f['items']]
+            r = x.whatif(*key, [a], [b], [{'name': n, 'edits': [{'op': 'strip', 'names': [n]}]} for n in names] or [{'name': 'x', 'edits': [{'op': 'flat_scores'}]}])
+            self.assertAlmostEqual(r['base'], f['total'], 3)
+            for c, i in zip(r['cases'], f['items']):
+                self.assertAlmostEqual(c['total'], f['total'] - i['single'], 3, (key, i['name']))
+        x, key = after[0]
+        for edit, why in (({'op': 'hand', 'from': '6s', 'to': 'P'}, '没有听牌'), ({'op': 'scores', 'values': [900, 40000, 30000, 29100]}, '不能少于 1000')):      # 改完已经不能立直了，不能照样当作立直
+            c = x.whatif(*key, ['1m'], ['3m'], [{'name': 'x', 'edits': [edit]}])['cases'][0]
+            self.assertIn(why, c.get('error', ''))
+            self.assertIsNone(re.search('[一-鿿]', c['error'].to('en')))
+
     def test_两边一样安全或一样危险的不叫攻防难局(self):
         """列表里的标记要和右侧卡片一致：有要素表，但危险度差不多的，只比牌名"""
         marks = {(h['round'], h['event']): h['factors']['attack_defense'] for h in self.a.overview()['hands'] if h['factors']}
@@ -613,7 +635,7 @@ class 拆开副露和巡目(unittest.TestCase):
     def test_关掉以后和以前一样(self):
         b = Analysis(self.text, 2, flow=False, threat=False)
         self.addCleanup(b.close)
-        self.assertEqual((b.opts, self.a.opts), ({'flow': False, 'threat': False, 'since6': True}, {'flow': True, 'threat': True, 'since6': True}))
+        self.assertEqual((b.opts, self.a.opts), ({'flow': False, 'threat': False, 'since6': True, 'since7': True, 'east': False}, {'flow': True, 'threat': True, 'since6': True, 'since7': True, 'east': False}))
         self.assertTrue(all(b._info(k)[1] for k in b.V))              # 只剩有人立直的手
         self.assertEqual(set(b.V), {k for k in self.a.V if self.a._info(k)[1]})
         d = b.detail(*self.AT)
@@ -639,17 +661,17 @@ class 拆开副露和巡目(unittest.TestCase):
             detail = b.detail(*at)
             b.close()
             x = history.load(b.id)
-            self.assertEqual(x.pop('opts'), {'flow': False, 'threat': False, 'since6': True})
+            self.assertEqual(x.pop('opts'), {'flow': False, 'threat': False, 'since6': True, 'since7': True, 'east': False})
             with mock.patch.object(models, 'engine', lambda e: self.fail('回看时不该载入 AI')):
                 c = Analysis(x['record'], x['seat'], saved=x)
             self.addCleanup(c.close)
-            self.assertEqual(c.opts, {'flow': False, 'threat': False, 'since6': False})
+            self.assertEqual(c.opts, {'flow': False, 'threat': False, 'since6': False, 'since7': False, 'east': False})
             self.assertEqual(json.dumps({**c.overview(), 'opts': one['opts']}, default=float), json.dumps(one, default=float))
             self.assertEqual(json.dumps(c.detail(*at), default=float), json.dumps(detail, default=float))
             c.close()
             d = Analysis(self.text, 2, remember=True)                 # 新存的记得当时开着
             d.close()
-            self.assertEqual(history.load(d.id)['opts'], {'flow': True, 'threat': True, 'since6': True})
+            self.assertEqual(history.load(d.id)['opts'], {'flow': True, 'threat': True, 'since6': True, 'since7': True, 'east': False})
 
     def test_后来修正过拆法的手(self):
         """以前的表里多一项，现在认为不能单独拆：那个 AI 还在就重算；不在了就照原样留着，不能变成“找不到 AI”"""
@@ -705,9 +727,9 @@ class 拆开副露和巡目(unittest.TestCase):
             c.close()
             return x
         o = post('/api/analyses', {'demo': True, 'seat': 2, 'flow': False, 'threat': False})
-        self.assertEqual(o['opts'], {'flow': False, 'threat': False, 'since6': True})
-        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {'flow': True, 'threat': False})['opts'], {'flow': True, 'threat': False, 'since6': True})
-        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {})['opts'], {'flow': True, 'threat': True, 'since6': True})      # 不写就是开着
+        self.assertEqual(o['opts'], {'flow': False, 'threat': False, 'since6': True, 'since7': True, 'east': False})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {'flow': True, 'threat': False})['opts'], {'flow': True, 'threat': False, 'since6': True, 'since7': True, 'east': False})
+        self.assertEqual(post(f'/api/analyses/{o["id"]}/redo', {})['opts'], {'flow': True, 'threat': True, 'since6': True, 'since7': True, 'east': False})      # 不写就是开着
 
 
 class _Broken:
@@ -901,7 +923,7 @@ class 多个AI(unittest.TestCase):
     def test_东风战要告诉能懂的AI(self):
         """Miai 的输入里有“东风战”这一项，要传给它；别的 AI 只能当成半庄，界面和 LLM 都要知道"""
         j = json.loads(read(service.DEMO))
-        text = json.dumps({**j, 'mode': 1, 'rounds': j['rounds'][:1]})
+        text = json.dumps({**j, 'mode': 1, 'rounds': j['rounds'][:2]})
         knows = {**self.other, 'kind': 'miai', 'engine': _Other(models.engine(models.chosen()[0]), 'miai')}
         for ais, east, blind in (([knows], [True], False), ([models.chosen()[0], knows], [False, True], True)):
             a = Analysis(text, 2, ais)
@@ -909,7 +931,14 @@ class 多个AI(unittest.TestCase):
             o = a.overview()
             self.assertTrue(o['east'])
             self.assertEqual([x['east'] for x in o['ais']], east)
-            self.assertEqual(a.detail(o['hands'][0]['round'], o['hands'][0]['event'])['east'], blind)         # 看的是主 AI
+            for h in (o['hands'][0], o['hands'][-1]):
+                d = a.detail(h['round'], h['event'])
+                self.assertEqual((d['east'], d['short']), (blind, not blind))                                 # 看的是主 AI
+                self.assertEqual('接近终局' in d['table']['strippable'], not blind and h['name'] != '东1局', h['name'])       # 它知道，东 2 局起就能单独拆
+            self.assertEqual(o['opts']['east'], not blind)
+            facts = explain.build_facts(d, False)
+            self.assertIn('东风战', str(facts['局面']['对局']))
+            self.assertEqual('当成半庄' in str(facts['局面']['对局']), blind)
 
     def test_主AI慢时要素表在后台算(self):
         slow = {**self.other, 'kind': 'miai', 'engine': _Other(models.engine(models.chosen()[0]), 'miai')}
@@ -1436,9 +1465,35 @@ class 安全与回归(unittest.TestCase):
 
         ev = [{'type': 'start_kyoku', 'dora_marker': 'E', 'tehais': [['5mr']]}, {'type': 'dora', 'dora_marker': 'S'}]
         mortal_net.scores([{'id': 0, 'ev': ev, 'marks': [['P', 'F'], ['W', 'N'], ['C', 'P']]}, {'id': 0, 'ev': ev}], _Stub())
-        self.assertEqual([x[0] for x in seen], [['P', 'F'], ['W', 'N'], ['C', 'P']] * 2)
-        self.assertEqual([x[1] for x in seen], [['E', 'S']] * 6)
+        self.assertEqual(len(seen), 1)                                                                      # 各种写法一起算，不分几次
+        self.assertEqual(seen[0][::2], [['P', 'F'], ['W', 'N'], ['C', 'P']] * 2)
+        self.assertEqual(seen[0][1::2], [['E', 'S']] * 6)
         self.assertEqual(ev[0]['dora_marker'], 'E')
+
+    def test_点数拉平后各种名次轮着用(self):
+        import numpy as np
+        service.engine()
+        import mortal_net
+        for n in (3, 4, 6):
+            for k in (2, 3, 4):
+                use = mortal_net.turns(k, n)
+                self.assertEqual((len(use), {s for u in use for s in u}), (n, {*range(k)}))
+                self.assertAlmostEqual(sum(sum(u) / len(u) for u in use) / n, (k - 1) / 2, msg=(k, n))      # 平均名次在正中，不偏向哪一边
+        self.assertEqual((mortal_net.turns(0, 6), mortal_net.turns(3, 1)), ([[None]] * 6, [[None]]))
+        seen = []
+
+        class _Stub:
+            players = 4
+            swaps = [{}] * 3
+            def logits_final(self, js):
+                seen.append([j['ev'][0]['scores'] for j in js])
+                return np.array([[j['ev'][0]['scores'][0]] * 46 for j in js], float)
+
+        ev = [{'type': 'start_kyoku', 'scores': [5]}]
+        Q = mortal_net.scores([{'id': 0, 'ev': ev}, {'id': 0, 'ev': ev, 'scores': [[1], [2]]}, {'id': 0, 'ev': ev, 'scores': [[1], [2], [6]]}], _Stub())
+        self.assertEqual(seen, [[[5], [1], [2], [1], [5], [1], [2], [2], [5], [1], [2], [6]]])               # 3 种写法配 2 种名次：每种写法两套都算
+        self.assertEqual(Q[:, :, 0].tolist(), [[5, 1.5, 1], [5, 1.5, 2], [5, 1.5, 6]])
+        self.assertEqual(ev, [{'type': 'start_kyoku', 'scores': [5]}])
 
     def test_起始点数不标准的友人场(self):
         for path, n, extra in ((service.DEMO, 4, 5000), (service.DEMO_3P, 3, 10000)):
@@ -1485,6 +1540,19 @@ class 安全与回归(unittest.TestCase):
             self.assertTrue(a.ais[0].get('east'))
         finally:
             a.close()
+
+    def test_内存里先收走最久没看的(self):
+        from app import server
+        closed = []
+
+        def fake(i):
+            return mock.Mock(id=i, close=lambda: closed.append(i))
+        with mock.patch.dict(server.analyses, clear=True), mock.patch.object(server, 'KEEP', 3):
+            for i in 'abc':
+                server._keep(fake(i))
+            server._analysis('a')                          # 回头看过第一份，它就不是最久没看的了
+            server._keep(fake('d'))
+            self.assertEqual((closed, list(server.analyses)), (['b'], ['c', 'a', 'd']))
 
     def test_打开记录时不和别的请求互相等(self):
         """打开记录要等推理的锁；放掉不用的 AI 时正拿着这把锁。以前两边各拿一把等另一把，整个软件就卡死了"""

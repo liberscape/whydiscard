@@ -202,9 +202,9 @@ def pick(P, D, threat=True):
 def strip(prep_file, pos, tmp):
     """每一手能剥离的要素 q['F']，和剥离它们的全部组合 q['all']（第 0 个是原局面，最后一个全部去掉）。和 AI 无关。
     剥离出来的局面不合法时 all 是 None。F 里有“巡目”时，q['turn'] 是 [现在第几巡, 当作第几巡]。
-    去掉了“手里的宝牌”的局面另有 marks：几套可用的宝牌指示牌，打分时轮着用（mortal_net.marked）。
+    去掉了“手里的宝牌”的局面另有 marks（几套可用的宝牌指示牌），去掉了“点数状况”的另有 scores（自己在同分的几家里排第一、第二……的几套点数），打分时轮着用（mortal_net.variant）。
     pos 的每一手可以带 flow: False，不拆“某家副露”和“巡目”；它们总是排在 F 的最后，所以不拆的结果就是拆开的前一段。
-    threat、since6: False 是少拆“副露家是亲家”等，见 lib/edits.js 的 factors"""
+    threat、since6、since7: False 是用以前的拆法，east: True 是主 AI 知道这是东风战，见 lib/edits.js 的 factors"""
     f1, f2 = os.path.join(tmp, 'pos.json'), os.path.join(tmp, 'var.json')
     dump(f1, pos)
     node('strip', prep_file, f1, f2)
@@ -306,6 +306,7 @@ def safer(prep_file, pos, tmp):
 
 def whatif(prep_file, req, tmp, ai=None, context=None):
     """req: {round,event,a,b,cases:[{name,edits:[...]}]} → 每个改动后的倾向（给 LLM 调用的接口）。ai 默认是默认的 Mortal。
+    “立直时切哪张”写宣言之前那个 event，另加 reach: True。
     context：局面 → 这一局之前各局的事件（gamectx.for_case），给会看历史的 AI 用"""
     f1, f2 = os.path.join(tmp, 'req.json'), os.path.join(tmp, 'wi.json')
     dump(f1, req)
@@ -329,7 +330,8 @@ def whatif(prep_file, req, tmp, ai=None, context=None):
                     lambda z: (
                         {'name': c['name'], 'error': '改完以后，这一手已经做不了要比较的动作'}
                         if not np.isfinite(z[0])
-                        else {'name': c['name'], 'total': float(z[0]), 'change': float(z[0] - m[0]), 'noise': float(z[1])}
+                        # 点数拉平过的，几套点数之间的差别不是换花色的波动，用原局面的
+                        else {'name': c['name'], 'total': float(z[0]), 'change': float(z[0] - m[0]), 'noise': float(sd[0] if 'scores' in c['j'] else z[1])}
                     )
                 )(next(it))
             )
